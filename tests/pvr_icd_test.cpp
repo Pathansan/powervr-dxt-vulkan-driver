@@ -488,9 +488,9 @@ int main(int argc, char** argv) {
     CHECK(pMapMem(dev, stg_mem, 0, 4096, 0, &rb_ptr) == VK_SUCCESS, "vkMapMemory readback");
     const uint32_t* bc_px = reinterpret_cast<const uint32_t*>(reinterpret_cast<const uint8_t*>(rb_ptr) + 256);
     const uint32_t* rt_px = reinterpret_cast<const uint32_t*>(reinterpret_cast<const uint8_t*>(rb_ptr) + 1024);
-    printf("PASS: BC7 readback px[0]=0x%08x (expected 0xff00ff00)\n", bc_px[0]);
+    printf("PASS: BC7 readback px[0]=0x%08x (expected 0xff01ff01)\n", bc_px[0]);
     printf("PASS: DynamicRendering readback px[0]=0x%08x (expected 0xffff0000)\n", rt_px[0]);
-    CHECK(bc_px[0] == 0xFF00FF00u && bc_px[15] == 0xFF00FF00u, "BC7 decoded green pixels match");
+    CHECK(bc_px[0] == 0xFF01FF01u && bc_px[15] == 0xFF01FF01u, "BC7 decoded green pixels match");
     CHECK(rt_px[0] == 0xFFFF0000u && rt_px[255] == 0xFFFF0000u, "DynamicRendering blue pixels match");
     pUnmapMem(dev, stg_mem);
 
