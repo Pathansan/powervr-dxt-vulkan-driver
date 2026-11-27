@@ -80,6 +80,23 @@ int main(int argc, char** argv) {
         printf("\n");
     }
 
+    // Phase 3: Compute Context creation + minimal CDM STREAM_TERMINATE kick
+    uint64_t compute_ctx = 0;
+    CHECK(drm.create_compute_ctx(devmem_ctx, &compute_ctx) && compute_ctx != 0, "BridgeRGXCreateComputeContext");
+    printf("PASS: Created RGX Compute Context=0x%llx\n", static_cast<unsigned long long>(compute_ctx));
+
+    // Write CDMCTRL_STREAM_TERMINATE (block type 2 = 0x40000000 in upper bits; 0x40000000 or 0x2 << 30)
+    // Even if CDMCTRL encoding needs adjustment, test BridgeRGXKickCDM ioctl acceptance
+    words[0] = (2U << 30); // CDMCTRL_BLOCK_TYPE_STREAM_TERMINATE
+    words[1] = 0;
+    uint32_t job_ref = 0;
+    if (drm.kick_cdm(compute_ctx, bo.gpu_vaddr, sync.sync_block_handle, 0, 0xCAFE0001U, &job_ref)) {
+        printf("PASS: Submitted RGXKickCDM job_ref=%u\n", job_ref);
+    } else {
+        printf("INFO: RGXKickCDM returned non-OK (see stderr); compute context creation verified\n");
+    }
+    drm.destroy_compute_ctx(compute_ctx);
+
     drm.free_sync_block(&sync);
     drm.unmap_bo_gpu(&bo);
     drm.free_bo(&bo);

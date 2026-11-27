@@ -99,6 +99,13 @@ public:
     void free_sync_block(DxtSyncBlock* sync);
     bool sync_prim_set(uint64_t sync_block_handle, uint32_t index, uint32_t value);
 
+    // Phase 3: Compute context & CDM hardware kick submission
+    bool create_compute_ctx(uint64_t devmem_ctx, uint64_t* out_compute_ctx);
+    void destroy_compute_ctx(uint64_t compute_ctx);
+    bool kick_cdm(uint64_t compute_ctx, uint64_t cdm_ctrl_stream_gpu_va,
+                  uint64_t sync_block_handle, uint32_t sync_offset, uint32_t sync_value,
+                  uint32_t* out_job_ref = nullptr);
+
 private:
     bool query_drm_version();
     bool bridge_connect();

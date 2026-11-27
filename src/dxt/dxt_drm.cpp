@@ -409,4 +409,71 @@ bool DxtDevice::sync_prim_set(uint64_t sync_block_handle, uint32_t index, uint32
     return rc == 0 && out.error == PVRSRV_OK;
 }
 
+bool DxtDevice::create_compute_ctx(uint64_t devmem_ctx, uint64_t* out_compute_ctx) {
+    if (!is_connected() || devmem_ctx == 0 || !out_compute_ctx) return false;
+    uint8_t static_cmd[120]{};
+    uint8_t notify_addr[16]{};
+
+    PvrBridgeCreateComputeCtxIn in{};
+    in.devmem_ctx = devmem_ctx;
+    in.static_cmd_ptr = reinterpret_cast<uint64_t>(static_cmd);
+    in.notify_addr_ptr = reinterpret_cast<uint64_t>(notify_addr);
+    in.static_cmd_size = sizeof(static_cmd);
+
+    PvrBridgeHandleErrorOut out{0, PVRSRV_ERR_BRIDGE};
+    int rc = bridge_call(PVR_BRIDGE_RGXCMP, PVR_RGXCMP_CREATE_CTX, &in, sizeof(in), &out, sizeof(out));
+    if (rc != 0 || out.error != PVRSRV_OK || out.handle == 0) {
+        fprintf(stderr, "[dxt_drm] BridgeRGXCreateComputeContext failed: rc=%d out.error=0x%x\n", rc, out.error);
+        return false;
+    }
+    *out_compute_ctx = out.handle;
+    return true;
+}
+
+void DxtDevice::destroy_compute_ctx(uint64_t compute_ctx) {
+    if (!is_connected() || compute_ctx == 0) return;
+    PvrBridgeHandleIn in{compute_ctx};
+    PvrBridgeErrorOut out{PVRSRV_ERR_BRIDGE};
+    bridge_call(PVR_BRIDGE_RGXCMP, PVR_RGXCMP_DESTROY_CTX, &in, sizeof(in), &out, sizeof(out));
+}
+
+bool DxtDevice::kick_cdm(uint64_t compute_ctx, uint64_t cdm_ctrl_stream_gpu_va,
+                         uint64_t sync_block_handle, uint32_t sync_offset, uint32_t sync_value,
+                         uint32_t* out_job_ref) {
+    if (!is_connected() || compute_ctx == 0 || cdm_ctrl_stream_gpu_va == 0) return false;
+
+    PvrRgxCmdCompute cmd{};
+    cmd.cdm_ctrl_stream_base = cdm_ctrl_stream_gpu_va;
+
+    uint64_t update_pmrs[1] = {sync_block_handle};
+    uint32_t update_offsets[1] = {sync_offset};
+    uint32_t update_values[1] = {sync_value};
+    uint8_t notify_addr[16]{};
+    const char timeline_name[] = "dxt_cdm";
+
+    PvrBridgeKickCdmIn in{};
+    in.compute_ctx = compute_ctx;
+    in.cdm_cmd_ptr = reinterpret_cast<uint64_t>(&cmd);
+    in.cdm_cmd_size = sizeof(cmd);
+    in.timeline_name_ptr = reinterpret_cast<uint64_t>(timeline_name);
+    in.notify_addr_ptr = reinterpret_cast<uint64_t>(notify_addr);
+    in.check_fence = -1;
+    in.update_fence = -1;
+    if (sync_block_handle != 0) {
+        in.client_update_count = 1;
+        in.update_sync_pmr_ptr = reinterpret_cast<uint64_t>(update_pmrs);
+        in.update_sync_offset_ptr = reinterpret_cast<uint64_t>(update_offsets);
+        in.update_sync_value_ptr = reinterpret_cast<uint64_t>(update_values);
+    }
+
+    PvrBridgeKickCdmOut out{PVRSRV_ERR_BRIDGE, 0, -1};
+    int rc = bridge_call(PVR_BRIDGE_RGXCMP, PVR_RGXCMP_KICK_CDM, &in, sizeof(in), &out, sizeof(out));
+    if (rc != 0 || out.error != PVRSRV_OK) {
+        fprintf(stderr, "[dxt_drm] BridgeRGXKickCDM failed: rc=%d out.error=0x%x\n", rc, out.error);
+        return false;
+    }
+    if (out_job_ref) *out_job_ref = out.int_job_ref;
+    return true;
+}
+
 } // namespace dxt

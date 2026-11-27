@@ -132,6 +132,21 @@ enum PvrDmaBufFunc : uint32_t {
     PVR_DMABUF_IMPORT_SPARSE  = 3,
 };
 
+// Bridge Group 129 (RGXCMP) Function IDs
+enum PvrRgxCmpFunc : uint32_t {
+    PVR_RGXCMP_CREATE_CTX     = 0,
+    PVR_RGXCMP_DESTROY_CTX    = 1,
+    PVR_RGXCMP_FLUSH_DATA     = 2,
+    PVR_RGXCMP_KICK_CDM       = 8,
+};
+
+// Bridge Group 130 (RGXTA3D) Function IDs
+enum PvrRgxTa3dFunc : uint32_t {
+    PVR_RGXTA3D_DESTROY_RENDER_CTX = 6,
+    PVR_RGXTA3D_KICK_TA3D2         = 10,
+    PVR_RGXTA3D_CREATE_RENDER_CTX  = 13,
+};
+
 // Handshake constants proven at libsrv_um.so 0x03b494..0x03b4bc
 static constexpr uint32_t PVR_DDK_BUILD_OPTIONS = 0x80020010U;
 static constexpr uint32_t PVR_DDK_VERSION       = 0x001a0001U; // 26.1
@@ -300,8 +315,8 @@ struct PvrBridgeAllocSyncPrimBlockOut {
     uint64_t sync_block_handle; // +0x00
     uint64_t pmr_handle;        // +0x08
     uint32_t error;             // +0x10
-    uint32_t fw_addr;           // +0x14
-    uint32_t size;              // +0x18
+    uint32_t size;              // +0x14 (4096)
+    uint32_t fw_addr;           // +0x18 (0x40xxxxxx)
 };
 static_assert(sizeof(PvrBridgeAllocSyncPrimBlockOut) == 28, "AllocSyncPrimBlockOut == 28");
 
@@ -312,5 +327,72 @@ struct PvrBridgeSyncPrimSetIn {
     uint32_t value;             // +0x0c
 };
 static_assert(sizeof(PvrBridgeSyncPrimSetIn) == 16, "SyncPrimSetIn == 16");
+
+// BridgeRGXCreateComputeContext (G=129, F=0, in=56, out=12)
+struct PvrBridgeCreateComputeCtxIn {
+    uint64_t devmem_ctx;         // +0x00
+    uint64_t priv_data;          // +0x08
+    uint64_t static_cmd_ptr;     // +0x10 (120 bytes)
+    uint64_t notify_addr_ptr;    // +0x18 (16 bytes)
+    uint32_t priority;           // +0x20
+    uint32_t static_cmd_size;    // +0x24 (120)
+    uint32_t context_flags;      // +0x28
+    uint32_t max_deadline_ms;    // +0x2c
+    uint32_t robustness_addr;    // +0x30
+    uint32_t packed_flags;       // +0x34
+};
+static_assert(sizeof(PvrBridgeCreateComputeCtxIn) == 56, "CreateComputeCtxIn == 56");
+
+// BridgeRGXKickCDM (G=129, F=8, in=112, out=12)
+struct PvrBridgeKickCdmIn {
+    uint64_t max_deadline_us;       // +0x00
+    uint64_t compute_ctx;           // +0x08
+    uint64_t update_sync_offset_ptr;// +0x10
+    uint64_t update_sync_value_ptr; // +0x18
+    uint64_t cdm_cmd_ptr;           // +0x20 (120 bytes)
+    uint64_t work_est_cmd_ptr;      // +0x28
+    uint64_t timeline_name_ptr;     // +0x30
+    uint64_t update_sync_pmr_ptr;   // +0x38
+    uint64_t sync_pmr_ptr;          // +0x40
+    int32_t  check_fence;           // +0x48
+    int32_t  update_fence;          // +0x4c
+    uint32_t ext_job_ref;           // +0x50
+    uint32_t client_update_count;   // +0x54
+    uint32_t cdm_cmd_size;          // +0x58 (120)
+    uint32_t pdump_flags;           // +0x5c
+    uint32_t sync_pmr_count;        // +0x60
+    uint32_t sync_pmr_flags;        // +0x64
+    uint32_t kick_flags;            // +0x68
+    uint32_t robustness_val;        // +0x6c
+};
+static_assert(sizeof(PvrBridgeKickCdmIn) == 112, "KickCdmIn == 112");
+
+struct PvrBridgeKickCdmOut {
+    uint32_t error;       // +0x00
+    uint32_t int_job_ref; // +0x04
+    int32_t  out_fence;   // +0x08
+};
+static_assert(sizeof(PvrBridgeKickCdmOut) == 12, "KickCdmOut == 12");
+
+// RGXFWIF_CMD_COMPUTE (120 bytes = 0x78)
+struct PvrRgxCmdCompute {
+    uint64_t cdm_ctrl_stream_base;    // +0x00
+    uint64_t cdm_ctrl_stream_term;    // +0x08
+    uint64_t reserved_10;             // +0x10
+    uint64_t reserved_18;             // +0x18
+    uint64_t cdm_context_pds0;        // +0x20
+    uint64_t cdm_context_state_base;  // +0x28
+    uint64_t cdm_context_pds1;        // +0x30
+    uint64_t reserved_38;             // +0x38
+    uint32_t flags;                   // +0x40
+    uint32_t max_num_cdm_pds_temps;   // +0x44
+    uint64_t reserved_48;             // +0x48
+    uint64_t reserved_50;             // +0x50
+    uint64_t cdm_terminate_pds;       // +0x58
+    uint64_t cdm_terminate_pds1;      // +0x60
+    uint64_t cdm_resume_pds0;         // +0x68
+    uint64_t cdm_resume_pds1;         // +0x70
+};
+static_assert(sizeof(PvrRgxCmdCompute) == 120, "RgxCmdCompute == 120");
 
 #pragma pack(pop)
