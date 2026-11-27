@@ -1,4 +1,5 @@
 #include "dxt_drm.h"
+#include "dxt_shader.h"
 #include "pvr_icd.h"
 
 #include <dlfcn.h>
@@ -262,6 +263,62 @@ int main(int argc, char** argv) {
     pUnmap(dev, mem_b);
     CHECK(v0 == 0x11223344U && v63 == 0x11223344U, "Fill + Copy readback verified");
     printf("PASS: vkCmdFillBuffer + vkCmdCopyBuffer readback verified (0x%08x)\n", v0);
+
+    // Phase 4: Minimal SPIR-V compute shader -> USC2 + PDS + CDM encoding + Vulkan pipeline
+    const uint32_t kMinimalComputeSpirv[] = {
+        0x07230203U, 0x00010000U, 0x00080001U, 0x00000006U, 0x00000000U,
+        (4U << 16) | 15U, 5U, 4U, 0x6E69616DU, // OpEntryPoint GLCompute %4 "main"
+        (6U << 16) | 16U, 4U, 17U, 8U, 1U, 1U // OpExecutionMode %4 LocalSize 8 1 1
+    };
+    auto compiled = dxt::compile_spirv_to_usc2(
+        kMinimalComputeSpirv, sizeof(kMinimalComputeSpirv) / sizeof(uint32_t), 0xe000000000ULL);
+    CHECK(compiled.stage == dxt::DxtShaderStage::kCompute && compiled.local_size_x == 8, "SPIR-V -> USC2 compile");
+    CHECK(!compiled.usc2_words.empty() && !compiled.pds_words.empty(), "USC2 + PDS words emitted");
+    auto cdm_stream = dxt::encode_cdm_dispatch(0xda00000000ULL, 0xda00001000ULL, 1, 1, 1, 8, 1, 1, 4, 4);
+    CHECK(cdm_stream.size() == 8 && (cdm_stream[6] >> 30) == 2U, "CDM dispatch + TERMINATE stream encoded");
+    printf("PASS: Phase 4 SPIR-V -> USC2 (%zu packets) + PDS (%zu words) + CDM (%zu dwords) verified\n",
+           compiled.usc2_words.size(), compiled.pds_words.size(), cdm_stream.size());
+
+    auto pCreateShader = reinterpret_cast<PFN_vkCreateShaderModule>(pGetDevProc(dev, "vkCreateShaderModule"));
+    auto pDestroyShader = reinterpret_cast<PFN_vkDestroyShaderModule>(pGetDevProc(dev, "vkDestroyShaderModule"));
+    auto pCreateLayout = reinterpret_cast<PFN_vkCreatePipelineLayout>(pGetDevProc(dev, "vkCreatePipelineLayout"));
+    auto pDestroyLayout = reinterpret_cast<PFN_vkDestroyPipelineLayout>(pGetDevProc(dev, "vkDestroyPipelineLayout"));
+    auto pCreateCompPipe = reinterpret_cast<PFN_vkCreateComputePipelines>(pGetDevProc(dev, "vkCreateComputePipelines"));
+    auto pDestroyPipe = reinterpret_cast<PFN_vkDestroyPipeline>(pGetDevProc(dev, "vkDestroyPipeline"));
+    auto pBindPipe = reinterpret_cast<PFN_vkCmdBindPipeline>(pGetDevProc(dev, "vkCmdBindPipeline"));
+    auto pDispatch = reinterpret_cast<PFN_vkCmdDispatch>(pGetDevProc(dev, "vkCmdDispatch"));
+    CHECK(pCreateShader && pCreateCompPipe && pBindPipe && pDispatch, "Phase 4 ICD entry points exported");
+
+    VkShaderModuleCreateInfo smci{};
+    smci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    smci.codeSize = sizeof(kMinimalComputeSpirv);
+    smci.pCode = kMinimalComputeSpirv;
+    VkShaderModule mod = VK_NULL_HANDLE;
+    CHECK(pCreateShader(dev, &smci, nullptr, &mod) == VK_SUCCESS, "vkCreateShaderModule");
+
+    VkPipelineLayoutCreateInfo plci{};
+    plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    VkPipelineLayout playout = VK_NULL_HANDLE;
+    CHECK(pCreateLayout(dev, &plci, nullptr, &playout) == VK_SUCCESS, "vkCreatePipelineLayout");
+
+    VkComputePipelineCreateInfo cpci{};
+    cpci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+    cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    cpci.stage.module = mod;
+    cpci.stage.pName = "main";
+    cpci.layout = playout;
+    VkPipeline comp_pipe = VK_NULL_HANDLE;
+    CHECK(pCreateCompPipe(dev, VK_NULL_HANDLE, 1, &cpci, nullptr, &comp_pipe) == VK_SUCCESS, "vkCreateComputePipelines");
+
+    CHECK(pBeginCmd(cb, &bi) == VK_SUCCESS, "vkBeginCommandBuffer(Phase4)");
+    pBindPipe(cb, VK_PIPELINE_BIND_POINT_COMPUTE, comp_pipe);
+    pDispatch(cb, 1, 1, 1);
+    CHECK(pEndCmd(cb) == VK_SUCCESS, "vkEndCommandBuffer(Phase4)");
+    pDestroyPipe(dev, comp_pipe, nullptr);
+    pDestroyLayout(dev, playout, nullptr);
+    pDestroyShader(dev, mod, nullptr);
+    printf("PASS: Phase 4 vkCreateShaderModule + vkCreateComputePipelines + vkCmdDispatch verified\n");
 
     pDestroyFence(dev, fence, nullptr);
     pDestroyPool(dev, pool, nullptr);

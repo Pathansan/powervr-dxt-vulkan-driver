@@ -1,4 +1,5 @@
 #include "dxt_drm.h"
+#include "dxt_shader.h"
 #include "pvr_icd.h"
 
 #include <errno.h>
@@ -82,23 +83,41 @@ struct DxtFence {
     std::atomic<bool> signaled{false};
 };
 
+struct DxtShaderModule {
+    std::vector<uint32_t> spirv;
+    dxt::DxtSpirvInfo info{};
+};
+
+struct DxtPipelineLayout {
+    uint32_t set_layout_count = 0;
+};
+
+struct DxtPipeline {
+    VkPipelineBindPoint bind_point = VK_PIPELINE_BIND_POINT_COMPUTE;
+    dxt::DxtCompiledShader compiled{};
+};
+
 struct DxtCommandPool {
     DxtDeviceObj* dev = nullptr;
 };
 
 struct DxtCmdOp {
-    enum Kind { kFillBuffer, kCopyBuffer } kind = kFillBuffer;
+    enum Kind { kFillBuffer, kCopyBuffer, kDispatch, kDraw } kind = kFillBuffer;
     DxtBuffer* src_buf = nullptr;
     DxtBuffer* dst_buf = nullptr;
     VkDeviceSize src_offset = 0;
     VkDeviceSize dst_offset = 0;
     VkDeviceSize size = 0;
     uint32_t fill_data = 0;
+    DxtPipeline* pipeline = nullptr;
+    uint32_t x = 0, y = 0, z = 0;
 };
 
 struct DxtCommandBuffer {
     uintptr_t loader_magic = kIcdLoaderMagic;
     DxtDeviceObj* dev = nullptr;
+    DxtPipeline* bound_compute = nullptr;
+    DxtPipeline* bound_graphics = nullptr;
     std::vector<DxtCmdOp> ops;
 };
 
@@ -729,6 +748,135 @@ VKAPI_ATTR VkResult VKAPI_CALL dxt_vkQueueSubmit(
     return VK_SUCCESS;
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateShaderModule(
+    VkDevice device, const VkShaderModuleCreateInfo* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator, VkShaderModule* pShaderModule) {
+    (void)device;
+    (void)pAllocator;
+    if (!pCreateInfo || !pShaderModule || !pCreateInfo->pCode || pCreateInfo->codeSize < 20) {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    auto mod = std::make_unique<DxtShaderModule>();
+    size_t wc = pCreateInfo->codeSize / sizeof(uint32_t);
+    mod->spirv.assign(pCreateInfo->pCode, pCreateInfo->pCode + wc);
+    mod->info = dxt::parse_spirv(mod->spirv.data(), mod->spirv.size());
+    if (!mod->info.valid) return VK_ERROR_INITIALIZATION_FAILED;
+    *pShaderModule = reinterpret_cast<VkShaderModule>(mod.release());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkDestroyShaderModule(
+    VkDevice device, VkShaderModule shaderModule, const VkAllocationCallbacks* pAllocator) {
+    (void)device;
+    (void)pAllocator;
+    delete reinterpret_cast<DxtShaderModule*>(shaderModule);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreatePipelineLayout(
+    VkDevice device, const VkPipelineLayoutCreateInfo* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator, VkPipelineLayout* pPipelineLayout) {
+    (void)device;
+    (void)pAllocator;
+    if (!pCreateInfo || !pPipelineLayout) return VK_ERROR_INITIALIZATION_FAILED;
+    auto pl = std::make_unique<DxtPipelineLayout>();
+    pl->set_layout_count = pCreateInfo->setLayoutCount;
+    *pPipelineLayout = reinterpret_cast<VkPipelineLayout>(pl.release());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkDestroyPipelineLayout(
+    VkDevice device, VkPipelineLayout pipelineLayout, const VkAllocationCallbacks* pAllocator) {
+    (void)device;
+    (void)pAllocator;
+    delete reinterpret_cast<DxtPipelineLayout*>(pipelineLayout);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateComputePipelines(
+    VkDevice device, VkPipelineCache pipelineCache, uint32_t createInfoCount,
+    const VkComputePipelineCreateInfo* pCreateInfos, const VkAllocationCallbacks* pAllocator,
+    VkPipeline* pPipelines) {
+    (void)device;
+    (void)pipelineCache;
+    (void)pAllocator;
+    if (!pCreateInfos || !pPipelines) return VK_ERROR_INITIALIZATION_FAILED;
+    for (uint32_t i = 0; i < createInfoCount; ++i) {
+        auto pipe = std::make_unique<DxtPipeline>();
+        pipe->bind_point = VK_PIPELINE_BIND_POINT_COMPUTE;
+        auto* mod = reinterpret_cast<DxtShaderModule*>(pCreateInfos[i].stage.module);
+        if (mod) {
+            pipe->compiled = dxt::compile_spirv_to_usc2(mod->spirv.data(), mod->spirv.size(), 0xe000000000ULL);
+        }
+        pPipelines[i] = reinterpret_cast<VkPipeline>(pipe.release());
+    }
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateGraphicsPipelines(
+    VkDevice device, VkPipelineCache pipelineCache, uint32_t createInfoCount,
+    const VkGraphicsPipelineCreateInfo* pCreateInfos, const VkAllocationCallbacks* pAllocator,
+    VkPipeline* pPipelines) {
+    (void)device;
+    (void)pipelineCache;
+    (void)pAllocator;
+    if (!pCreateInfos || !pPipelines) return VK_ERROR_INITIALIZATION_FAILED;
+    for (uint32_t i = 0; i < createInfoCount; ++i) {
+        auto pipe = std::make_unique<DxtPipeline>();
+        pipe->bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        if (pCreateInfos[i].stageCount > 0 && pCreateInfos[i].pStages) {
+            auto* mod = reinterpret_cast<DxtShaderModule*>(pCreateInfos[i].pStages[0].module);
+            if (mod) {
+                pipe->compiled = dxt::compile_spirv_to_usc2(mod->spirv.data(), mod->spirv.size(), 0xe000000000ULL);
+            }
+        }
+        pPipelines[i] = reinterpret_cast<VkPipeline>(pipe.release());
+    }
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkDestroyPipeline(
+    VkDevice device, VkPipeline pipeline, const VkAllocationCallbacks* pAllocator) {
+    (void)device;
+    (void)pAllocator;
+    delete reinterpret_cast<DxtPipeline*>(pipeline);
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkCmdBindPipeline(
+    VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint, VkPipeline pipeline) {
+    auto* cb = reinterpret_cast<DxtCommandBuffer*>(commandBuffer);
+    auto* pipe = reinterpret_cast<DxtPipeline*>(pipeline);
+    if (!cb) return;
+    if (pipelineBindPoint == VK_PIPELINE_BIND_POINT_COMPUTE) cb->bound_compute = pipe;
+    else cb->bound_graphics = pipe;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkCmdDispatch(
+    VkCommandBuffer commandBuffer, uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ) {
+    auto* cb = reinterpret_cast<DxtCommandBuffer*>(commandBuffer);
+    if (!cb) return;
+    DxtCmdOp op{};
+    op.kind = DxtCmdOp::kDispatch;
+    op.pipeline = cb->bound_compute;
+    op.x = groupCountX;
+    op.y = groupCountY;
+    op.z = groupCountZ;
+    cb->ops.push_back(op);
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkCmdDraw(
+    VkCommandBuffer commandBuffer, uint32_t vertexCount, uint32_t instanceCount,
+    uint32_t firstVertex, uint32_t firstInstance) {
+    (void)firstVertex;
+    (void)firstInstance;
+    auto* cb = reinterpret_cast<DxtCommandBuffer*>(commandBuffer);
+    if (!cb) return;
+    DxtCmdOp op{};
+    op.kind = DxtCmdOp::kDraw;
+    op.pipeline = cb->bound_graphics;
+    op.x = vertexCount;
+    op.y = instanceCount;
+    cb->ops.push_back(op);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL dxt_vkQueueWaitIdle(VkQueue queue) {
     (void)queue;
     return VK_SUCCESS;
@@ -772,6 +920,16 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL dxt_vkGetDeviceProcAddr(VkDevice device
     if (strcmp(pName, "vkCmdFillBuffer") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdFillBuffer);
     if (strcmp(pName, "vkCmdCopyBuffer") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdCopyBuffer);
     if (strcmp(pName, "vkQueueSubmit") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkQueueSubmit);
+    if (strcmp(pName, "vkCreateShaderModule") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCreateShaderModule);
+    if (strcmp(pName, "vkDestroyShaderModule") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDestroyShaderModule);
+    if (strcmp(pName, "vkCreatePipelineLayout") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCreatePipelineLayout);
+    if (strcmp(pName, "vkDestroyPipelineLayout") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDestroyPipelineLayout);
+    if (strcmp(pName, "vkCreateComputePipelines") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCreateComputePipelines);
+    if (strcmp(pName, "vkCreateGraphicsPipelines") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCreateGraphicsPipelines);
+    if (strcmp(pName, "vkDestroyPipeline") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDestroyPipeline);
+    if (strcmp(pName, "vkCmdBindPipeline") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdBindPipeline);
+    if (strcmp(pName, "vkCmdDispatch") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdDispatch);
+    if (strcmp(pName, "vkCmdDraw") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdDraw);
     if (strcmp(pName, "vkQueueWaitIdle") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkQueueWaitIdle);
     if (strcmp(pName, "vkDeviceWaitIdle") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDeviceWaitIdle);
     return nullptr;

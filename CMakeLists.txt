@@ -70,6 +70,7 @@ target_link_libraries(pvr_icd_test PRIVATE
 # Standalone Turnip-style open-source Vulkan ICD talking directly to /dev/dri/renderD128
 add_library(vulkan_dxt SHARED
     src/dxt/dxt_drm.cpp
+    src/dxt/dxt_shader.cpp
     src/dxt/dxt_icd.cpp
 )
 
@@ -93,6 +94,7 @@ set_target_properties(vulkan_dxt PROPERTIES
 
 add_executable(dxt_drm_test
     src/dxt/dxt_drm.cpp
+    src/dxt/dxt_shader.cpp
     tests/dxt_drm_test.cpp
 )
 
