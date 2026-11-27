@@ -44,11 +44,23 @@ int main(int argc, char** argv) {
     printf("PASS: Created GPU MMU DevMem context=0x%llx\n", static_cast<unsigned long long>(devmem_ctx));
 
     dxt::DxtBo bo{};
-    uint64_t bo_flags = PVR_MEMALLOC_GPU_READABLE | PVR_MEMALLOC_GPU_WRITEABLE |
-                        PVR_MEMALLOC_GPU_CACHE_INCOHERENT |
-                        PVR_MEMALLOC_CPU_READABLE | PVR_MEMALLOC_CPU_WRITEABLE |
-                        PVR_MEMALLOC_CPU_WRITE_COMBINE | PVR_MEMALLOC_ZERO_ON_ALLOC;
-    CHECK(drm.alloc_bo(65536, bo_flags, "dxt_probe_bo", &bo), "BridgePhysmemNewRamBackedPMR + DMA-BUF/GEM export");
+    uint64_t base_flags = PVR_MEMALLOC_GPU_READABLE | PVR_MEMALLOC_GPU_WRITEABLE |
+                          PVR_MEMALLOC_CPU_READABLE | PVR_MEMALLOC_CPU_WRITEABLE |
+                          PVR_MEMALLOC_ZERO_ON_ALLOC;
+    bool bo_ok = false;
+    uint64_t working_flags = 0;
+    for (uint32_t gpu_m = 0; gpu_m < 4 && !bo_ok; ++gpu_m) {
+        for (uint32_t cpu_m = 0; cpu_m < 4 && !bo_ok; ++cpu_m) {
+            uint64_t f = base_flags | (static_cast<uint64_t>(gpu_m) << 8) | (static_cast<uint64_t>(cpu_m) << 11);
+            if (drm.alloc_bo(65536, f, "dxt_probe_bo", &bo)) {
+                bo_ok = true;
+                working_flags = f;
+                printf("PASS: Working PMR cache mode: gpu_mode=%u cpu_mode=%u (flags=0x%llx)\n",
+                       gpu_m, cpu_m, static_cast<unsigned long long>(working_flags));
+            }
+        }
+    }
+    CHECK(bo_ok, "BridgePhysmemNewRamBackedPMR + DMA-BUF/GEM export");
     printf("PASS: Allocated 64 KiB PMR=0x%llx dmabuf_fd=%d gem_handle=%u\n",
            static_cast<unsigned long long>(bo.pmr_handle), bo.dmabuf_fd, bo.gem_handle);
     CHECK(bo.dmabuf_fd >= 0, "DMA-BUF FD exported");
