@@ -95,6 +95,16 @@ int main(int argc, char** argv) {
         drm.destroy_render_ctx(render_ctx);
     }
 
+    uint64_t tdm_ctx = 0;
+    if (drm.create_tdm_ctx(devmem_ctx, devmem_priv, &tdm_ctx) && tdm_ctx != 0) {
+        printf("PASS: Created RGX TDM Transfer Context=0x%llx\n", static_cast<unsigned long long>(tdm_ctx));
+        uint8_t tdm_cmd[56]{};
+        if (drm.submit_tdm(tdm_ctx, tdm_cmd)) {
+            printf("PASS: Submitted RGXTDMSubmitTransfer2\n");
+        }
+        drm.destroy_tdm_ctx(tdm_ctx);
+    }
+
     // Write CDMCTRL_STREAM_TERMINATE (block type 2 = 0x40000000 in upper bits; 0x40000000 or 0x2 << 30)
     // Even if CDMCTRL encoding needs adjustment, test BridgeRGXKickCDM ioctl acceptance
     words[0] = (2U << 30); // CDMCTRL_BLOCK_TYPE_STREAM_TERMINATE

@@ -110,6 +110,11 @@ public:
     bool create_render_ctx(uint64_t devmem_ctx, uint64_t priv_data, uint64_t* out_render_ctx);
     void destroy_render_ctx(uint64_t render_ctx);
 
+    // Phase 3: Transfer Data Master (TDM) hardware DMA context & submit
+    bool create_tdm_ctx(uint64_t devmem_ctx, uint64_t priv_data, uint64_t* out_tdm_ctx);
+    void destroy_tdm_ctx(uint64_t tdm_ctx);
+    bool submit_tdm(uint64_t tdm_ctx, const void* tdm_cmd_56b);
+
 private:
     bool query_drm_version();
     bool bridge_connect();

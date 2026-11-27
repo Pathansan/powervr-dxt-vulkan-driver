@@ -147,6 +147,13 @@ enum PvrRgxTa3dFunc : uint32_t {
     PVR_RGXTA3D_CREATE_RENDER_CTX  = 13,
 };
 
+// Bridge Group 137 (RGXTQ2 / TDM) Function IDs
+enum PvrRgxTq2Func : uint32_t {
+    PVR_RGXTQ2_CREATE_CTX     = 0,
+    PVR_RGXTQ2_DESTROY_CTX    = 1,
+    PVR_RGXTQ2_SUBMIT_XFER2   = 4,
+};
+
 // Handshake constants proven at libsrv_um.so 0x03b494..0x03b4bc
 static constexpr uint32_t PVR_DDK_BUILD_OPTIONS = 0x80020010U;
 static constexpr uint32_t PVR_DDK_VERSION       = 0x001a0001U; // 26.1
@@ -356,7 +363,7 @@ struct PvrBridgeKickCdmIn {
     uint64_t sync_pmr_ptr;          // +0x40
     int32_t  check_fence;           // +0x48
     int32_t  update_fence;          // +0x4c
-    uint32_t ext_job_ref;           // +0x50
+    int32_t  update_timeline;       // +0x50 (-1 = no Android sync timeline)
     uint32_t client_update_count;   // +0x54
     uint32_t cdm_cmd_size;          // +0x58 (120)
     uint32_t pdump_flags;           // +0x5c
@@ -412,5 +419,48 @@ struct PvrBridgeCreateRenderCtxIn {
     uint32_t packed_flags;       // +0x44
 };
 static_assert(sizeof(PvrBridgeCreateRenderCtxIn) == 72, "CreateRenderCtxIn == 72");
+
+// BridgeRGXTDMCreateTransferContext (G=137, F=0, in=44, out=12)
+struct PvrBridgeCreateTdmCtxIn {
+    uint64_t devmem_ctx;       // +0x00
+    uint64_t priv_data;        // +0x08
+    uint64_t notify_addr_ptr;  // +0x10 (16 bytes)
+    uint32_t priority;         // +0x18
+    uint32_t max_deadline_ms;  // +0x1c
+    uint32_t context_flags;    // +0x20
+    uint32_t ccb_size;         // +0x24
+    uint32_t packed_flags;     // +0x28
+};
+static_assert(sizeof(PvrBridgeCreateTdmCtxIn) == 44, "CreateTdmCtxIn == 44");
+
+// BridgeRGXTDMSubmitTransfer2 (G=137, F=4, in=112, out=8)
+struct PvrBridgeTdmSubmit2In {
+    uint64_t max_deadline_us;       // +0x00
+    uint64_t tdm_ctx;               // +0x08
+    uint64_t update_sync_offset_ptr;// +0x10
+    uint64_t update_sync_value_ptr; // +0x18
+    uint64_t check_sync_pmr_ptr;    // +0x20
+    uint64_t tdm_cmd_ptr;           // +0x28 (56 bytes)
+    uint64_t timeline_name_ptr;     // +0x30
+    uint64_t reserved_38;           // +0x38
+    uint64_t reserved_40;           // +0x40
+    int32_t  update_timeline;       // +0x48 (-1)
+    int32_t  update_fence;          // +0x4c (-1)
+    uint32_t ext_job_ref;           // +0x50
+    uint32_t reserved_54;           // +0x54
+    uint32_t reserved_58;           // +0x58
+    uint32_t update_sync_pmr_u32;   // +0x5c
+    uint32_t tdm_cmd_size;          // +0x60 (56)
+    uint32_t pdump_flags;           // +0x64
+    uint32_t client_update_count;   // +0x68
+    uint32_t reserved_6c;           // +0x6c
+};
+static_assert(sizeof(PvrBridgeTdmSubmit2In) == 112, "TdmSubmit2In == 112");
+
+struct PvrBridgeTdmSubmit2Out {
+    uint32_t error;     // +0x00
+    int32_t  out_fence; // +0x04
+};
+static_assert(sizeof(PvrBridgeTdmSubmit2Out) == 8, "TdmSubmit2Out == 8");
 
 #pragma pack(pop)

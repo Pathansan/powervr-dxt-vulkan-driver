@@ -464,6 +464,7 @@ bool DxtDevice::kick_cdm(uint64_t compute_ctx, uint64_t cdm_ctrl_stream_gpu_va,
     in.sync_pmr_ptr = reinterpret_cast<uint64_t>(sync_notify);
     in.check_fence = -1;
     in.update_fence = -1;
+    in.update_timeline = -1;
     if (sync_block_handle != 0) {
         in.client_update_count = 1;
         in.update_sync_pmr_ptr = reinterpret_cast<uint64_t>(update_pmrs);
@@ -511,6 +512,53 @@ void DxtDevice::destroy_render_ctx(uint64_t render_ctx) {
     PvrBridgeHandleIn in{render_ctx};
     PvrBridgeErrorOut out{PVRSRV_ERR_BRIDGE};
     bridge_call(PVR_BRIDGE_RGXTA3D, PVR_RGXTA3D_DESTROY_RENDER_CTX, &in, sizeof(in), &out, sizeof(out));
+}
+
+bool DxtDevice::create_tdm_ctx(uint64_t devmem_ctx, uint64_t priv_data, uint64_t* out_tdm_ctx) {
+    if (!is_connected() || devmem_ctx == 0 || !out_tdm_ctx) return false;
+    uint8_t notify_addr[16]{};
+
+    PvrBridgeCreateTdmCtxIn in{};
+    in.devmem_ctx = devmem_ctx;
+    in.priv_data = priv_data;
+    in.notify_addr_ptr = reinterpret_cast<uint64_t>(notify_addr);
+
+    PvrBridgeHandleErrorOut out{0, PVRSRV_ERR_BRIDGE};
+    int rc = bridge_call(PVR_BRIDGE_RGXTQ2, PVR_RGXTQ2_CREATE_CTX, &in, sizeof(in), &out, sizeof(out));
+    if (rc != 0 || out.error != PVRSRV_OK || out.handle == 0) {
+        fprintf(stderr, "[dxt_drm] BridgeRGXTDMCreateTransferContext failed: rc=%d out.error=0x%x\n", rc, out.error);
+        return false;
+    }
+    *out_tdm_ctx = out.handle;
+    return true;
+}
+
+void DxtDevice::destroy_tdm_ctx(uint64_t tdm_ctx) {
+    if (!is_connected() || tdm_ctx == 0) return;
+    PvrBridgeHandleIn in{tdm_ctx};
+    PvrBridgeErrorOut out{PVRSRV_ERR_BRIDGE};
+    bridge_call(PVR_BRIDGE_RGXTQ2, PVR_RGXTQ2_DESTROY_CTX, &in, sizeof(in), &out, sizeof(out));
+}
+
+bool DxtDevice::submit_tdm(uint64_t tdm_ctx, const void* tdm_cmd_56b) {
+    if (!is_connected() || tdm_ctx == 0 || !tdm_cmd_56b) return false;
+    char timeline_name[32] = "dxt_tdm";
+
+    PvrBridgeTdmSubmit2In in{};
+    in.tdm_ctx = tdm_ctx;
+    in.tdm_cmd_ptr = reinterpret_cast<uint64_t>(tdm_cmd_56b);
+    in.tdm_cmd_size = 56;
+    in.timeline_name_ptr = reinterpret_cast<uint64_t>(timeline_name);
+    in.update_timeline = -1;
+    in.update_fence = -1;
+
+    PvrBridgeTdmSubmit2Out out{PVRSRV_ERR_BRIDGE, -1};
+    int rc = bridge_call(PVR_BRIDGE_RGXTQ2, PVR_RGXTQ2_SUBMIT_XFER2, &in, sizeof(in), &out, sizeof(out));
+    if (rc != 0 || out.error != PVRSRV_OK) {
+        fprintf(stderr, "[dxt_drm] BridgeRGXTDMSubmitTransfer2 failed: rc=%d out.error=0x%x\n", rc, out.error);
+        return false;
+    }
+    return true;
 }
 
 } // namespace dxt
