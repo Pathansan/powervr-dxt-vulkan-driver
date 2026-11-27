@@ -19,6 +19,7 @@
 #include <atomic>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <string>
 
@@ -384,7 +385,7 @@ static bool is_blocked_device_extension(const char* name) {
     }
     if ((strcmp(name, "VK_EXT_extended_dynamic_state3") == 0 ||
          strcmp(name, "VK_EXT_vertex_input_dynamic_state") == 0) &&
-        !env_flag_enabled("PVR_ICD_ALLOW_EDS3")) {
+        env_flag_enabled("PVR_ICD_BLOCK_EDS3")) {
         return true;
     }
     if (strcmp(name, "VK_EXT_descriptor_buffer") == 0 && !env_flag_enabled("PVR_ICD_ALLOW_DESCRIPTOR_BUFFER")) {
@@ -508,11 +509,11 @@ VKAPI_ATTR void VKAPI_CALL pvr_vkGetPhysicalDeviceFeatures2(
             // VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT: 1 VkBool32 after header
             auto* flags = reinterpret_cast<VkBool32*>(reinterpret_cast<uint8_t*>(next) + sizeof(PvrGenericOutStruct));
             flags[0] = VK_FALSE;
-        } else if (static_cast<uint32_t>(header->sType) == 1000455000U && !env_flag_enabled("PVR_ICD_ALLOW_EDS3")) {
+        } else if (static_cast<uint32_t>(header->sType) == 1000455000U && env_flag_enabled("PVR_ICD_BLOCK_EDS3")) {
             // VkPhysicalDeviceExtendedDynamicState3FeaturesEXT: 30 VkBool32s after header
             auto* flags = reinterpret_cast<VkBool32*>(reinterpret_cast<uint8_t*>(next) + sizeof(PvrGenericOutStruct));
             for (int i = 0; i < 30; ++i) flags[i] = VK_FALSE;
-        } else if (static_cast<uint32_t>(header->sType) == 1000352000U && !env_flag_enabled("PVR_ICD_ALLOW_EDS3")) {
+        } else if (static_cast<uint32_t>(header->sType) == 1000352000U && env_flag_enabled("PVR_ICD_BLOCK_EDS3")) {
             // VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT: 1 VkBool32 after header
             auto* flags = reinterpret_cast<VkBool32*>(reinterpret_cast<uint8_t*>(next) + sizeof(PvrGenericOutStruct));
             flags[0] = VK_FALSE;
@@ -1193,8 +1194,45 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateGraphicsPipelines(
     VkPipeline* pPipelines) {
     DeviceDispatch* ddisp = get_device_dispatch(device);
     if (!ddisp || !ddisp->CreateGraphicsPipelines) return VK_ERROR_INITIALIZATION_FAILED;
-    PvrX18Guard guard;
-    return ddisp->CreateGraphicsPipelines(device, pipelineCache, createInfoCount, pCreateInfos, pAllocator, pPipelines);
+    VkResult res;
+    {
+        PvrX18Guard guard;
+        res = ddisp->CreateGraphicsPipelines(device, pipelineCache, createInfoCount, pCreateInfos, pAllocator, pPipelines);
+    }
+    static std::mutex diag_mtx;
+    static std::unordered_set<uint64_t> seen_sigs;
+    if (res != VK_SUCCESS) {
+        pvr_log("vkCreateGraphicsPipelines FAILED res=%d count=%u", static_cast<int>(res), createInfoCount);
+    }
+    if (pCreateInfos && createInfoCount > 0) {
+        std::lock_guard<std::mutex> lock(diag_mtx);
+        if (seen_sigs.size() < 16) {
+            const auto& ci = pCreateInfos[0];
+            uint32_t dyn_cnt = ci.pDynamicState ? ci.pDynamicState->dynamicStateCount : 0;
+            uint32_t samples = ci.pMultisampleState ? static_cast<uint32_t>(ci.pMultisampleState->rasterizationSamples) : 0;
+            uint32_t topo = ci.pInputAssemblyState ? static_cast<uint32_t>(ci.pInputAssemblyState->topology) : 99;
+            uint32_t depth_t = ci.pDepthStencilState ? ci.pDepthStencilState->depthTestEnable : 0;
+            uint32_t depth_w = ci.pDepthStencilState ? ci.pDepthStencilState->depthWriteEnable : 0;
+            bool dyn_ren = (ci.renderPass == VK_NULL_HANDLE);
+            uint64_t sig = (uint64_t(dyn_ren) << 40) | (uint64_t(samples) << 32) |
+                           (uint64_t(dyn_cnt) << 16) | (uint64_t(topo) << 8) |
+                           (uint64_t(depth_t) << 1) | uint64_t(depth_w);
+            if (seen_sigs.insert(sig).second) {
+                char dyn_buf[128] = {};
+                int pos = 0;
+                if (ci.pDynamicState && ci.pDynamicState->pDynamicStates) {
+                    for (uint32_t j = 0; j < dyn_cnt && j < 12 && pos < 110; ++j) {
+                        pos += snprintf(dyn_buf + pos, sizeof(dyn_buf) - pos, "%s%d",
+                                        j ? "," : "", static_cast<int>(ci.pDynamicState->pDynamicStates[j]));
+                    }
+                }
+                pvr_log("vkCreateGraphicsPipelines res=%d cnt=%u rp=%d samples=%u topo=%u depth=%u/%u dyn(%u)=[%s]",
+                        static_cast<int>(res), createInfoCount, dyn_ren ? 0 : 1,
+                        samples, topo, depth_t, depth_w, dyn_cnt, dyn_buf);
+            }
+        }
+    }
+    return res;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateComputePipelines(
@@ -1203,8 +1241,16 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateComputePipelines(
     VkPipeline* pPipelines) {
     DeviceDispatch* ddisp = get_device_dispatch(device);
     if (!ddisp || !ddisp->CreateComputePipelines) return VK_ERROR_INITIALIZATION_FAILED;
-    PvrX18Guard guard;
-    return ddisp->CreateComputePipelines(device, pipelineCache, createInfoCount, pCreateInfos, pAllocator, pPipelines);
+    VkResult res;
+    {
+        PvrX18Guard guard;
+        res = ddisp->CreateComputePipelines(device, pipelineCache, createInfoCount, pCreateInfos, pAllocator, pPipelines);
+    }
+    static std::atomic<int> comp_log{0};
+    if (res != VK_SUCCESS || comp_log.fetch_add(1) < 3) {
+        pvr_log("vkCreateComputePipelines res=%d count=%u", static_cast<int>(res), createInfoCount);
+    }
+    return res;
 }
 
 VKAPI_ATTR void VKAPI_CALL pvr_vkGetPhysicalDeviceFormatProperties(
@@ -1344,14 +1390,8 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateImage(
     VkImage* pImage) {
     DeviceDispatch* ddisp = get_device_dispatch(device);
     if (!ddisp || !ddisp->CreateImage || !pCreateInfo) return VK_ERROR_INITIALIZATION_FAILED;
-    static std::atomic<int> img_log_count{0};
-    int idx = img_log_count.fetch_add(1);
-    if (idx < 8) {
-        pvr_log("vkCreateImage[%d]: fmt=%d %ux%ux%u usage=0x%x",
-                idx, static_cast<int>(pCreateInfo->format),
-                pCreateInfo->extent.width, pCreateInfo->extent.height, pCreateInfo->extent.depth,
-                pCreateInfo->usage);
-    }
+    static std::mutex img_diag_mtx;
+    static std::unordered_set<uint64_t> seen_img_fmts;
     VkImageCreateInfo local_ci = *pCreateInfo;
     bool is_bcn = pvr_is_bcn_format(pCreateInfo->format) && bcn_emulation_enabled();
     if (is_bcn) {
@@ -1362,6 +1402,22 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateImage(
     {
         PvrX18Guard guard;
         res = ddisp->CreateImage(device, &local_ci, pAllocator, pImage);
+    }
+    {
+        uint64_t key = (uint64_t(static_cast<uint32_t>(pCreateInfo->format)) << 32) |
+                       (uint64_t(static_cast<uint32_t>(pCreateInfo->samples)) << 24) |
+                       uint64_t(pCreateInfo->usage & 0xFFFFFFu);
+        std::lock_guard<std::mutex> lock(img_diag_mtx);
+        if (res != VK_SUCCESS || (seen_img_fmts.size() < 40 && seen_img_fmts.insert(key).second)) {
+            pvr_log("vkCreateImage res=%d fmt=%d->%d %ux%ux%u mips=%u layers=%u samples=%u usage=0x%x flags=0x%x",
+                    static_cast<int>(res),
+                    static_cast<int>(pCreateInfo->format),
+                    static_cast<int>(local_ci.format),
+                    pCreateInfo->extent.width, pCreateInfo->extent.height, pCreateInfo->extent.depth,
+                    pCreateInfo->mipLevels, pCreateInfo->arrayLayers,
+                    static_cast<unsigned>(pCreateInfo->samples),
+                    pCreateInfo->usage, pCreateInfo->flags);
+        }
     }
     if (res == VK_SUCCESS && is_bcn && pImage && *pImage != VK_NULL_HANDLE) {
         std::lock_guard<std::mutex> lock(g_state_mutex);
@@ -1396,8 +1452,22 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateImageView(
     if (pvr_is_bcn_format(local_ci.format) && bcn_emulation_enabled()) {
         local_ci.format = pvr_bcn_fallback_format(local_ci.format);
     }
-    PvrX18Guard guard;
-    return ddisp->CreateImageView(device, &local_ci, pAllocator, pView);
+    VkResult res;
+    {
+        PvrX18Guard guard;
+        res = ddisp->CreateImageView(device, &local_ci, pAllocator, pView);
+    }
+    static std::atomic<int> view_err_log{0};
+    if (res != VK_SUCCESS && view_err_log.fetch_add(1) < 16) {
+        pvr_log("vkCreateImageView FAILED res=%d fmt=%d->%d type=%d mips=%u/%u layers=%u/%u aspect=0x%x",
+                static_cast<int>(res),
+                static_cast<int>(pCreateInfo->format), static_cast<int>(local_ci.format),
+                static_cast<int>(local_ci.viewType),
+                local_ci.subresourceRange.baseMipLevel, local_ci.subresourceRange.levelCount,
+                local_ci.subresourceRange.baseArrayLayer, local_ci.subresourceRange.layerCount,
+                local_ci.subresourceRange.aspectMask);
+    }
+    return res;
 }
 
 static bool try_bcn_copy_upload(
@@ -1624,9 +1694,35 @@ VKAPI_ATTR void VKAPI_CALL pvr_vkCmdBeginRendering(
     const VkRenderingInfo* pRenderingInfo) {
     DeviceDispatch* ddisp = get_cmd_device(commandBuffer);
     if (!ddisp || !ddisp->CmdBeginRendering) return;
-    static std::atomic<int> ren_log{0};
-    if (ren_log.fetch_add(1) < 3) {
-        pvr_log("vkCmdBeginRendering called (colorAtts=%u)", pRenderingInfo ? pRenderingInfo->colorAttachmentCount : 0);
+    if (pRenderingInfo) {
+        static std::mutex ren_diag_mtx;
+        static std::unordered_set<uint64_t> seen_ren;
+        uint32_t c_cnt = pRenderingInfo->colorAttachmentCount;
+        bool has_d = (pRenderingInfo->pDepthAttachment != nullptr &&
+                      pRenderingInfo->pDepthAttachment->imageView != VK_NULL_HANDLE);
+        bool has_s = (pRenderingInfo->pStencilAttachment != nullptr &&
+                      pRenderingInfo->pStencilAttachment->imageView != VK_NULL_HANDLE);
+        uint32_t c0_load = (c_cnt > 0 && pRenderingInfo->pColorAttachments)
+                               ? static_cast<uint32_t>(pRenderingInfo->pColorAttachments[0].loadOp)
+                               : 9;
+        uint32_t c0_store = (c_cnt > 0 && pRenderingInfo->pColorAttachments)
+                                ? static_cast<uint32_t>(pRenderingInfo->pColorAttachments[0].storeOp)
+                                : 9;
+        uint32_t d_load = has_d ? static_cast<uint32_t>(pRenderingInfo->pDepthAttachment->loadOp) : 9;
+        uint32_t d_store = has_d ? static_cast<uint32_t>(pRenderingInfo->pDepthAttachment->storeOp) : 9;
+        uint64_t key = (uint64_t(pRenderingInfo->flags) << 40) |
+                       (uint64_t(pRenderingInfo->layerCount) << 32) |
+                       (uint64_t(c_cnt) << 24) |
+                       (uint64_t(has_d) << 20) | (uint64_t(has_s) << 16) |
+                       (uint64_t(c0_load) << 12) | (uint64_t(c0_store) << 8) |
+                       (uint64_t(d_load) << 4) | uint64_t(d_store);
+        std::lock_guard<std::mutex> lock(ren_diag_mtx);
+        if (seen_ren.size() < 16 && seen_ren.insert(key).second) {
+            pvr_log("vkCmdBeginRendering flags=0x%x layers=%u color=%u(load=%u,store=%u) depth=%d(load=%u,store=%u) stencil=%d",
+                    pRenderingInfo->flags, pRenderingInfo->layerCount,
+                    c_cnt, c0_load, c0_store,
+                    has_d ? 1 : 0, d_load, d_store, has_s ? 1 : 0);
+        }
     }
     pvr_tbdr_begin_rendering(ddisp->CmdBeginRendering, commandBuffer, pRenderingInfo);
 }
