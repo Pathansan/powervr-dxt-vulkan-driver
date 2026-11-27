@@ -395,4 +395,22 @@ struct PvrRgxCmdCompute {
 };
 static_assert(sizeof(PvrRgxCmdCompute) == 120, "RgxCmdCompute == 120");
 
+// BridgeRGXCreateRenderContext (G=130, F=13, in=72, out=12)
+struct PvrBridgeCreateRenderCtxIn {
+    uint64_t devmem_ctx;         // +0x00
+    uint64_t priv_data;          // +0x08
+    uint64_t static_cmd_ptr;     // +0x10
+    uint64_t ta_notify_ptr;      // +0x18
+    uint64_t td_notify_ptr;      // +0x20
+    uint32_t priority;           // +0x28
+    uint32_t robustness_addr;    // +0x2c
+    uint32_t static_cmd_size;    // +0x30
+    uint32_t max_deadline_ms;    // +0x34
+    uint32_t ccb_size;           // +0x38
+    uint32_t context_flags;      // +0x3c
+    uint32_t call_flags;         // +0x40
+    uint32_t packed_flags;       // +0x44
+};
+static_assert(sizeof(PvrBridgeCreateRenderCtxIn) == 72, "CreateRenderCtxIn == 72");
+
 #pragma pack(pop)

@@ -476,4 +476,34 @@ bool DxtDevice::kick_cdm(uint64_t compute_ctx, uint64_t cdm_ctrl_stream_gpu_va,
     return true;
 }
 
+bool DxtDevice::create_render_ctx(uint64_t devmem_ctx, uint64_t* out_render_ctx) {
+    if (!is_connected() || devmem_ctx == 0 || !out_render_ctx) return false;
+    uint8_t static_cmd[256]{};
+    uint8_t ta_notify[16]{};
+    uint8_t td_notify[16]{};
+
+    PvrBridgeCreateRenderCtxIn in{};
+    in.devmem_ctx = devmem_ctx;
+    in.static_cmd_ptr = reinterpret_cast<uint64_t>(static_cmd);
+    in.ta_notify_ptr = reinterpret_cast<uint64_t>(ta_notify);
+    in.td_notify_ptr = reinterpret_cast<uint64_t>(td_notify);
+    in.static_cmd_size = sizeof(static_cmd);
+
+    PvrBridgeHandleErrorOut out{0, PVRSRV_ERR_BRIDGE};
+    int rc = bridge_call(PVR_BRIDGE_RGXTA3D, PVR_RGXTA3D_CREATE_RENDER_CTX, &in, sizeof(in), &out, sizeof(out));
+    if (rc != 0 || out.error != PVRSRV_OK || out.handle == 0) {
+        fprintf(stderr, "[dxt_drm] BridgeRGXCreateRenderContext failed: rc=%d out.error=0x%x\n", rc, out.error);
+        return false;
+    }
+    *out_render_ctx = out.handle;
+    return true;
+}
+
+void DxtDevice::destroy_render_ctx(uint64_t render_ctx) {
+    if (!is_connected() || render_ctx == 0) return;
+    PvrBridgeHandleIn in{render_ctx};
+    PvrBridgeErrorOut out{PVRSRV_ERR_BRIDGE};
+    bridge_call(PVR_BRIDGE_RGXTA3D, PVR_RGXTA3D_DESTROY_RENDER_CTX, &in, sizeof(in), &out, sizeof(out));
+}
+
 } // namespace dxt

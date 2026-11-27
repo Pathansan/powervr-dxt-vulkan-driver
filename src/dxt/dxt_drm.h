@@ -106,6 +106,10 @@ public:
                   uint64_t sync_block_handle, uint32_t sync_offset, uint32_t sync_value,
                   uint32_t* out_job_ref = nullptr);
 
+    // Phase 3: Render context (TA/3D)
+    bool create_render_ctx(uint64_t devmem_ctx, uint64_t* out_render_ctx);
+    void destroy_render_ctx(uint64_t render_ctx);
+
 private:
     bool query_drm_version();
     bool bridge_connect();
