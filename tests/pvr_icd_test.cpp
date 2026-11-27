@@ -169,6 +169,11 @@ int main(int argc, char** argv) {
     CHECK(budget.heapBudget[0] > 0, "VK_EXT_memory_budget heapBudget[0] > 0");
     printf("PASS: Memory budget heap0=%llu MB\n",
            static_cast<unsigned long long>(budget.heapBudget[0] / (1024ULL * 1024ULL)));
+    for (uint32_t i = 0; i < mp2.memoryProperties.memoryTypeCount; ++i) {
+        printf("  memType[%u]: heap=%u flags=0x%x\n", i,
+               mp2.memoryProperties.memoryTypes[i].heapIndex,
+               mp2.memoryProperties.memoryTypes[i].propertyFlags);
+    }
 
     uint32_t qf_count = 0;
     pGetQueueFamily(phys[0], &qf_count, nullptr);

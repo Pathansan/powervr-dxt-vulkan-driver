@@ -1450,10 +1450,12 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateImage(
     }
     {
         uint64_t key = (uint64_t(static_cast<uint32_t>(pCreateInfo->format)) << 32) |
-                       (uint64_t(static_cast<uint32_t>(pCreateInfo->samples)) << 24) |
+                       (uint64_t(static_cast<uint32_t>(pCreateInfo->samples)) << 26) |
+                       (uint64_t(pCreateInfo->extent.width >= 64 ? 1 : 0) << 25) |
+                       (uint64_t(pCreateInfo->mipLevels > 1 ? 1 : 0) << 24) |
                        uint64_t(pCreateInfo->usage & 0xFFFFFFu);
         std::lock_guard<std::mutex> lock(img_diag_mtx);
-        if (res != VK_SUCCESS || (seen_img_fmts.size() < 40 && seen_img_fmts.insert(key).second)) {
+        if (res != VK_SUCCESS || (seen_img_fmts.size() < 60 && seen_img_fmts.insert(key).second)) {
             pvr_log("vkCreateImage res=%d fmt=%d->%d %ux%ux%u mips=%u layers=%u samples=%u usage=0x%x flags=0x%x",
                     static_cast<int>(res),
                     static_cast<int>(pCreateInfo->format),
@@ -1705,8 +1707,14 @@ VKAPI_ATTR void VKAPI_CALL pvr_vkCmdCopyBufferToImage2(
     DeviceDispatch* ddisp = get_cmd_device(commandBuffer);
     if (!ddisp) return;
     static std::atomic<int> copy2_log{0};
-    if (copy2_log.fetch_add(1) < 3) {
-        pvr_log("vkCmdCopyBufferToImage2 called");
+    int cidx = copy2_log.fetch_add(1);
+    if (cidx < 12 && pCopyBufferToImageInfo && pCopyBufferToImageInfo->regionCount > 0 && pCopyBufferToImageInfo->pRegions) {
+        const auto& r0 = pCopyBufferToImageInfo->pRegions[0];
+        pvr_log("vkCmdCopyBufferToImage2[%d]: regions=%u %ux%ux%u mip=%u rowLen=%u imgH=%u off=%llu",
+                cidx, pCopyBufferToImageInfo->regionCount,
+                r0.imageExtent.width, r0.imageExtent.height, r0.imageExtent.depth,
+                r0.imageSubresource.mipLevel, r0.bufferRowLength, r0.bufferImageHeight,
+                static_cast<unsigned long long>(r0.bufferOffset));
     }
     if (pCopyBufferToImageInfo && pCopyBufferToImageInfo->regionCount > 0 && pCopyBufferToImageInfo->pRegions) {
         bool is_bcn = false;
