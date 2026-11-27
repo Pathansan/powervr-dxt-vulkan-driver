@@ -365,10 +365,10 @@ VKAPI_ATTR VkResult VKAPI_CALL dxt_vkAllocateMemory(
     auto* dev = reinterpret_cast<DxtDeviceObj*>(device);
     if (!dev || !pAllocateInfo || !pMemory) return VK_ERROR_INITIALIZATION_FAILED;
 
+    // Tensor G5 (BVNC 71.2.2448.1212) uses hardware-coherent cache mode (gpu_mode=0, cpu_mode=0)
     uint64_t pvr_flags = PVR_MEMALLOC_GPU_READABLE | PVR_MEMALLOC_GPU_WRITEABLE |
-                         PVR_MEMALLOC_GPU_CACHE_INCOHERENT |
                          PVR_MEMALLOC_CPU_READABLE | PVR_MEMALLOC_CPU_WRITEABLE |
-                         PVR_MEMALLOC_CPU_WRITE_COMBINE | PVR_MEMALLOC_ZERO_ON_ALLOC;
+                         PVR_MEMALLOC_ZERO_ON_ALLOC;
 
     auto mem = std::make_unique<DxtMemory>();
     mem->dev = dev;

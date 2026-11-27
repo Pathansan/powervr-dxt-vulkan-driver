@@ -220,8 +220,8 @@ struct PvrBridgeNewRamBackedPmrIn {
 static_assert(sizeof(PvrBridgeNewRamBackedPmrIn) == 56, "NewRamBackedPmrIn == 56");
 
 struct PvrBridgeNewRamBackedPmrOut {
-    uint64_t pmr_handle;       // +0x00
-    uint64_t out_flags;        // +0x08 (or uid/handle)
+    uint64_t out_flags;        // +0x00 (returned allocation flags)
+    uint64_t pmr_handle;       // +0x08 (kernel PMR handle)
     uint32_t error;            // +0x10
 };
 static_assert(sizeof(PvrBridgeNewRamBackedPmrOut) == 20, "NewRamBackedPmrOut == 20");
