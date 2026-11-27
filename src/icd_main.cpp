@@ -35,6 +35,15 @@ static bool bcn_emulation_enabled() {
     return !env_flag_enabled("PVR_ICD_DISABLE_BCN");
 }
 
+static bool should_emulate_bcn_format(VkFormat fmt) {
+    if (!bcn_emulation_enabled() || !pvr_is_bcn_format(fmt)) return false;
+    if (env_flag_enabled("PVR_ICD_NATIVE_BC15") &&
+        fmt >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && fmt <= VK_FORMAT_BC5_SNORM_BLOCK) {
+        return false;
+    }
+    return true;
+}
+
 static uint64_t read_meminfo_available_bytes() {
     FILE* f = fopen("/proc/meminfo", "r");
     if (!f) return 0;
@@ -233,6 +242,7 @@ std::unordered_map<VkDevice, DeviceDispatch*> g_devices;
 std::unordered_map<VkQueue, DeviceDispatch*> g_queue_to_dev;
 std::unordered_map<VkCommandBuffer, DeviceDispatch*> g_cmd_to_dev;
 std::unordered_set<VkCommandBuffer> g_cmd_secondary;
+std::atomic<uint32_t> g_secondary_cmd_count{0};
 std::unordered_map<VkImage, BcnImageInfo> g_bcn_images;
 std::unordered_map<VkBuffer, BufferBindInfo> g_buffer_binds;
 std::unordered_map<VkDeviceMemory, MemoryRecord> g_memories;
@@ -1208,10 +1218,11 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateGraphicsPipelines(
     }
     static std::mutex diag_mtx;
     static std::unordered_set<uint64_t> seen_sigs;
+    static std::atomic<uint32_t> seen_sigs_count{0};
     if (res != VK_SUCCESS) {
         pvr_log("vkCreateGraphicsPipelines FAILED res=%d count=%u", static_cast<int>(res), createInfoCount);
     }
-    if (pCreateInfos && createInfoCount > 0) {
+    if (pCreateInfos && createInfoCount > 0 && seen_sigs_count.load(std::memory_order_relaxed) < 16) {
         std::lock_guard<std::mutex> lock(diag_mtx);
         if (seen_sigs.size() < 16) {
             const auto& ci = pCreateInfos[0];
@@ -1225,6 +1236,7 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateGraphicsPipelines(
                            (uint64_t(dyn_cnt) << 16) | (uint64_t(topo) << 8) |
                            (uint64_t(depth_t) << 1) | uint64_t(depth_w);
             if (seen_sigs.insert(sig).second) {
+                seen_sigs_count.store(static_cast<uint32_t>(seen_sigs.size()), std::memory_order_relaxed);
                 char dyn_buf[128] = {};
                 int pos = 0;
                 if (ci.pDynamicState && ci.pDynamicState->pDynamicStates) {
@@ -1266,7 +1278,7 @@ VKAPI_ATTR void VKAPI_CALL pvr_vkGetPhysicalDeviceFormatProperties(
     VkFormatProperties* pFormatProperties) {
     InstanceDispatch* disp = get_phys_instance(physicalDevice);
     if (!disp || !disp->GetPhysicalDeviceFormatProperties) return;
-    VkFormat query_fmt = (pvr_is_bcn_format(format) && bcn_emulation_enabled())
+    VkFormat query_fmt = should_emulate_bcn_format(format)
                              ? pvr_bcn_fallback_format(format)
                              : format;
     PvrX18Guard guard;
@@ -1279,7 +1291,7 @@ VKAPI_ATTR void VKAPI_CALL pvr_vkGetPhysicalDeviceFormatProperties2(
     VkFormatProperties2* pFormatProperties) {
     InstanceDispatch* disp = get_phys_instance(physicalDevice);
     if (!disp || !disp->GetPhysicalDeviceFormatProperties2) return;
-    VkFormat query_fmt = (pvr_is_bcn_format(format) && bcn_emulation_enabled())
+    VkFormat query_fmt = should_emulate_bcn_format(format)
                              ? pvr_bcn_fallback_format(format)
                              : format;
     PvrX18Guard guard;
@@ -1298,7 +1310,7 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkGetPhysicalDeviceImageFormatProperties(
     if (!disp || !disp->GetPhysicalDeviceImageFormatProperties) return VK_ERROR_INITIALIZATION_FAILED;
     VkFormat query_fmt = format;
     VkImageUsageFlags query_usage = usage;
-    if (pvr_is_bcn_format(format) && bcn_emulation_enabled()) {
+    if (should_emulate_bcn_format(format)) {
         query_fmt = pvr_bcn_fallback_format(format);
         query_usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     }
@@ -1316,7 +1328,7 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkGetPhysicalDeviceImageFormatProperties2(
         return VK_ERROR_INITIALIZATION_FAILED;
     }
     VkPhysicalDeviceImageFormatInfo2 local_info = *pImageFormatInfo;
-    if (pvr_is_bcn_format(local_info.format) && bcn_emulation_enabled()) {
+    if (should_emulate_bcn_format(local_info.format)) {
         local_info.format = pvr_bcn_fallback_format(local_info.format);
         local_info.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     }
@@ -1346,6 +1358,7 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkAllocateCommandBuffers(
                 g_cmd_secondary.erase(pCommandBuffers[i]);
             }
         }
+        g_secondary_cmd_count.store(static_cast<uint32_t>(g_cmd_secondary.size()), std::memory_order_relaxed);
     }
     return res;
 }
@@ -1362,7 +1375,7 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkBeginCommandBuffer(
     }
     if (res == VK_SUCCESS && ddisp->cmdbuf_entry_barrier && ddisp->CmdPipelineBarrier) {
         bool is_sec = false;
-        {
+        if (g_secondary_cmd_count.load(std::memory_order_relaxed) != 0) {
             std::lock_guard<std::mutex> lock(g_state_mutex);
             is_sec = (g_cmd_secondary.find(commandBuffer) != g_cmd_secondary.end());
         }
@@ -1420,6 +1433,7 @@ VKAPI_ATTR void VKAPI_CALL pvr_vkFreeCommandBuffers(
             g_cmd_to_dev.erase(pCommandBuffers[i]);
             g_cmd_secondary.erase(pCommandBuffers[i]);
         }
+        g_secondary_cmd_count.store(static_cast<uint32_t>(g_cmd_secondary.size()), std::memory_order_relaxed);
     }
     recycle_staging_list(ddisp, orphaned);
     if (ddisp && ddisp->FreeCommandBuffers) {
@@ -1437,8 +1451,9 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateImage(
     if (!ddisp || !ddisp->CreateImage || !pCreateInfo) return VK_ERROR_INITIALIZATION_FAILED;
     static std::mutex img_diag_mtx;
     static std::unordered_set<uint64_t> seen_img_fmts;
+    static std::atomic<uint32_t> seen_img_count{0};
     VkImageCreateInfo local_ci = *pCreateInfo;
-    bool is_bcn = pvr_is_bcn_format(pCreateInfo->format) && bcn_emulation_enabled();
+    bool is_bcn = should_emulate_bcn_format(pCreateInfo->format);
     if (is_bcn) {
         local_ci.format = pvr_bcn_fallback_format(pCreateInfo->format);
         local_ci.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -1448,7 +1463,7 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateImage(
         PvrX18Guard guard;
         res = ddisp->CreateImage(device, &local_ci, pAllocator, pImage);
     }
-    {
+    if (res != VK_SUCCESS || seen_img_count.load(std::memory_order_relaxed) < 60) {
         uint64_t key = (uint64_t(static_cast<uint32_t>(pCreateInfo->format)) << 32) |
                        (uint64_t(static_cast<uint32_t>(pCreateInfo->samples)) << 26) |
                        (uint64_t(pCreateInfo->extent.width >= 64 ? 1 : 0) << 25) |
@@ -1456,6 +1471,7 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateImage(
                        uint64_t(pCreateInfo->usage & 0xFFFFFFu);
         std::lock_guard<std::mutex> lock(img_diag_mtx);
         if (res != VK_SUCCESS || (seen_img_fmts.size() < 60 && seen_img_fmts.insert(key).second)) {
+            seen_img_count.store(static_cast<uint32_t>(seen_img_fmts.size()), std::memory_order_relaxed);
             pvr_log("vkCreateImage res=%d fmt=%d->%d %ux%ux%u mips=%u layers=%u samples=%u usage=0x%x flags=0x%x",
                     static_cast<int>(res),
                     static_cast<int>(pCreateInfo->format),
@@ -1496,7 +1512,7 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateImageView(
     DeviceDispatch* ddisp = get_device_dispatch(device);
     if (!ddisp || !ddisp->CreateImageView || !pCreateInfo) return VK_ERROR_INITIALIZATION_FAILED;
     VkImageViewCreateInfo local_ci = *pCreateInfo;
-    if (pvr_is_bcn_format(local_ci.format) && bcn_emulation_enabled()) {
+    if (should_emulate_bcn_format(local_ci.format)) {
         local_ci.format = pvr_bcn_fallback_format(local_ci.format);
     }
     VkResult res;
@@ -1747,7 +1763,8 @@ VKAPI_ATTR void VKAPI_CALL pvr_vkCmdBeginRendering(
     const VkRenderingInfo* pRenderingInfo) {
     DeviceDispatch* ddisp = get_cmd_device(commandBuffer);
     if (!ddisp || !ddisp->CmdBeginRendering) return;
-    if (pRenderingInfo) {
+    static std::atomic<uint32_t> seen_ren_count{0};
+    if (pRenderingInfo && seen_ren_count.load(std::memory_order_relaxed) < 16) {
         static std::mutex ren_diag_mtx;
         static std::unordered_set<uint64_t> seen_ren;
         uint32_t c_cnt = pRenderingInfo->colorAttachmentCount;
@@ -1771,6 +1788,7 @@ VKAPI_ATTR void VKAPI_CALL pvr_vkCmdBeginRendering(
                        (uint64_t(d_load) << 4) | uint64_t(d_store);
         std::lock_guard<std::mutex> lock(ren_diag_mtx);
         if (seen_ren.size() < 16 && seen_ren.insert(key).second) {
+            seen_ren_count.store(static_cast<uint32_t>(seen_ren.size()), std::memory_order_relaxed);
             pvr_log("vkCmdBeginRendering flags=0x%x layers=%u color=%u(load=%u,store=%u) depth=%d(load=%u,store=%u) stencil=%d",
                     pRenderingInfo->flags, pRenderingInfo->layerCount,
                     c_cnt, c0_load, c0_store,

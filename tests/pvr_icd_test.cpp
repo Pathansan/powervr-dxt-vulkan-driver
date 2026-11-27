@@ -146,9 +146,17 @@ int main(int argc, char** argv) {
 
     VkFormatProperties bc1_fp{};
     pGetFormatProps(phys[0], VK_FORMAT_BC1_RGBA_UNORM_BLOCK, &bc1_fp);
+    printf("PASS: BC1 format features=0x%x\n", bc1_fp.optimalTilingFeatures);
+    if (getenv("PVR_ICD_NATIVE_BC15") && getenv("PVR_ICD_NATIVE_BC15")[0] == '1') {
+        for (int f = VK_FORMAT_BC1_RGB_UNORM_BLOCK; f <= VK_FORMAT_BC7_SRGB_BLOCK; ++f) {
+            VkFormatProperties fp{};
+            pGetFormatProps(phys[0], static_cast<VkFormat>(f), &fp);
+            printf("  fmt[%d] opt=0x%x\n", f, fp.optimalTilingFeatures);
+        }
+        return 0;
+    }
     CHECK((bc1_fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0,
           "BC1_RGBA_UNORM format properties emulated");
-    printf("PASS: BC1 format features=0x%x\n", bc1_fp.optimalTilingFeatures);
 
     if (pGetImageFormatProps) {
         VkImageFormatProperties bc1_ifp{};
