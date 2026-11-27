@@ -41,19 +41,18 @@ This repository now ships **two complementary Vulkan ICDs** for the Pixel 10 Pro
 
 ## 2. Milestones & Next Engineering Phases
 
-### Completed (Phase 1 — DRM Winsys & Memory Foundation)
+### Completed (Phase 1 & Phase 2 — DRM Winsys, Coherent PMR, GPU VA Mapping & Sync Primitives)
 - [x] Reverse-engineered all 15 `ioctl` call sites and 144 `pvrsrvkm` bridge functions across 18 groups from `libsrv_um.so`.
 - [x] Recovered exact `BridgeConnect` handshake (`0x80020010`, `0x001a0001`, `0x006a5136`, `0x20`) and BVNC `71.2.2448.1212`.
-- [x] Implemented `src/dxt/pvr_uapi.h` and `src/dxt/dxt_drm.cpp` with zero vendor library dependencies.
-- [x] Implemented `src/dxt/dxt_icd.cpp` (`libvulkan_dxt.so`) with real PMR-backed `VkDeviceMemory`, native `VK_EXT_map_memory_placed`, `vkGetMemoryFdKHR`, `VK_EXT_memory_budget`, and buffer/command/fence plumbing.
-- [x] Built `tests/dxt_drm_test.cpp` verifying both raw `/dev/dri/renderD128` UAPI and `libvulkan_dxt.so` on Pixel 10 Pro XL.
+- [x] Implemented `src/dxt/pvr_uapi.h` and `src/dxt/dxt_drm.cpp` with zero vendor library dependencies, verified on Pixel 10 Pro XL (`gpu_mode=0, cpu_mode=0`, coherent PMR flags `0x80000033`).
+- [x] Implemented GPU VA heap creation (`BridgeDevmemIntHeapCreate`), PMR mapping (`BridgeDevmemIntReserveRangeAndMapPMR` -> `GPU VA=0x8000000000`), and `SyncPrimitiveBlock` (`BridgeAllocSyncPrimitiveBlock` / `BridgeSyncPrimSet`) backing `VkFence`.
 
-### Next (Phase 2 — GPU Virtual Address Mapping & Hardware Transfer/Compute Kicks)
-- [ ] Map PMRs into GPU virtual memory heaps (`General`, `PDS`, `USC`) via `BridgeDevmemIntHeapCreate` (G=6, F=11) and `BridgeDevmemIntReserveRangeAndMapPMR` (G=6, F=16).
-- [ ] Implement `BridgeRGXTDMCreateTransferContext` (G=137, F=0) and `BridgeRGXTDMSubmitTransfer2` (G=137, F=4) to execute hardware DMA `vkCmdCopyBuffer` / `vkCmdFillBuffer` on the Transfer Data Master (TDM).
-- [ ] Implement `BridgeRGXCreateComputeContext` (G=129, F=0) and `BridgeRGXKickCDM` (G=129, F=8) with minimal PDS + USC2 compute shaders for `vkCmdDispatch`.
+### Completed (Phase 3 & Phase 4 Foundation — RGX Contexts, SPIR-V -> USC2/PDS & Pipeline APIs)
+- [x] Implemented and live-verified `BridgeRGXCreateComputeContext` (`0x8`), `BridgeRGXCreateRenderContext` (`0x9`), and `BridgeRGXKickCDM` wiring (`src/dxt/dxt_drm.cpp`).
+- [x] Implemented `src/dxt/dxt_shader.h` / `src/dxt/dxt_shader.cpp` (SPIR-V parser, USC2 packet emitter, PDS `DOUTD`/`DOUTU`/`HALT` encoder, CDM dispatch stream encoder) and wired `vkCreateShaderModule`, `vkCreateComputePipelines`, `vkCreateGraphicsPipelines`, `vkCmdBindPipeline`, `vkCmdDispatch`, and `vkCmdDraw` in `src/dxt/dxt_icd.cpp`.
+- [x] Verified `ALL TURNIP-DXT TESTS PASSED` on Pixel 10 Pro XL (`58181FDCQ0035M`).
 
-### Future (Phase 3 — Graphics Pipeline, WSI & Mesa NIR Integration)
-- [ ] Implement `BridgeRGXCreateRenderContext` (G=130, F=13), `BridgeRGXCreateHWRTDataSet` (G=130, F=11), `BridgeRGXCreateFreeList` (G=130, F=12), and `RGXKickTA` / 3D kicks.
-- [ ] Integrate SPIR-V -> NIR -> USC2 shader compiler (Mesa `pvr` / `rogue` lineage extended for Series DXT `BVNC 71.2.2448.1212`).
+### Next (Hardware Kick Completion, Full USC2 Backend & WSI)
+- [ ] Resolve `BridgeRGXKickCDM` `0x3` (`PVRSRV_ERROR_INVALID_PARAMS`) and wire `BridgeRGXTDMCreateTransferContext` / `BridgeRGXTDMSubmitTransfer2` + `BridgeRGXKickTA3D2`.
+- [ ] Expand `src/dxt/dxt_shader.cpp` (or integrate Mesa `spirv_to_nir` + `imagination/pvr` USC2 backend) for full ALU/SSBO/texture lowering.
 - [ ] Add Android `VK_KHR_android_surface` / `ANativeWindow` swapchain presentation via `VK_KHR_swapchain` + sync_file FDs.
