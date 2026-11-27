@@ -47,12 +47,12 @@ This repository now ships **two complementary Vulkan ICDs** for the Pixel 10 Pro
 - [x] Implemented `src/dxt/pvr_uapi.h` and `src/dxt/dxt_drm.cpp` with zero vendor library dependencies, verified on Pixel 10 Pro XL (`gpu_mode=0, cpu_mode=0`, coherent PMR flags `0x80000033`).
 - [x] Implemented GPU VA heap creation (`BridgeDevmemIntHeapCreate`), PMR mapping (`BridgeDevmemIntReserveRangeAndMapPMR` -> `GPU VA=0x8000000000`), and `SyncPrimitiveBlock` (`BridgeAllocSyncPrimitiveBlock` / `BridgeSyncPrimSet`) backing `VkFence`.
 
-### Completed (Phase 3 & Phase 4 Foundation — RGX Contexts, SPIR-V -> USC2/PDS & Pipeline APIs)
-- [x] Implemented and live-verified `BridgeRGXCreateComputeContext` (`0x8`), `BridgeRGXCreateRenderContext` (`0x9`), and `BridgeRGXKickCDM` wiring (`src/dxt/dxt_drm.cpp`).
+### Completed (Phase 3 & Phase 4 Foundation — RGX Contexts, Hardware CDM Kick, SPIR-V -> USC2/PDS & Pipeline APIs)
+- [x] Implemented and live-verified `BridgeRGXCreateComputeContext` (`0x8`), `BridgeRGXCreateRenderContext` (`0x9`), `BridgeRGXTDMCreateTransferContext` (`0x9`), and **`BridgeRGXKickCDM`** hardware compute kick (`src/dxt/dxt_drm.cpp`).
 - [x] Implemented `src/dxt/dxt_shader.h` / `src/dxt/dxt_shader.cpp` (SPIR-V parser, USC2 packet emitter, PDS `DOUTD`/`DOUTU`/`HALT` encoder, CDM dispatch stream encoder) and wired `vkCreateShaderModule`, `vkCreateComputePipelines`, `vkCreateGraphicsPipelines`, `vkCmdBindPipeline`, `vkCmdDispatch`, and `vkCmdDraw` in `src/dxt/dxt_icd.cpp`.
 - [x] Verified `ALL TURNIP-DXT TESTS PASSED` on Pixel 10 Pro XL (`58181FDCQ0035M`).
 
-### Next (Hardware Kick Completion, Full USC2 Backend & WSI)
-- [ ] Resolve `BridgeRGXKickCDM` `0x3` (`PVRSRV_ERROR_INVALID_PARAMS`) and wire `BridgeRGXTDMCreateTransferContext` / `BridgeRGXTDMSubmitTransfer2` + `BridgeRGXKickTA3D2`.
+### Next (TDM Command Stream, TA/3D Kicks, Full USC2 Backend & WSI)
+- [ ] Populate `RGXFWIF_CMD_TDM` (56 B) for `BridgeRGXTDMSubmitTransfer2` and wire `BridgeRGXKickTA3D2` (`G=130, F=10`).
 - [ ] Expand `src/dxt/dxt_shader.cpp` (or integrate Mesa `spirv_to_nir` + `imagination/pvr` USC2 backend) for full ALU/SSBO/texture lowering.
 - [ ] Add Android `VK_KHR_android_surface` / `ANativeWindow` swapchain presentation via `VK_KHR_swapchain` + sync_file FDs.

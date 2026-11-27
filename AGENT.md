@@ -47,8 +47,10 @@ Created and live-verified a standalone open-source Vulkan 1.3 ICD with **zero ve
 - **Phase 2 (GPU Virtual Address Mapping & Hardware Sync Primitives — Verified Live):**
   - Wired `BridgeDevmemIntHeapCreate` (`G=6, F=11`), `BridgeDevmemIntReserveRangeAndMapPMR` (`G=6, F=16`, `PVR_MEMALLOC_DEVMEM_MAP_MASK = 0x0c17bf33`), `BridgeDevmemIntUnreserveRange` (`G=6, F=17`), and `BridgeDevmemIntHeapDestroy` (`G=6, F=12`). Verified live mapping of 64 KiB PMR into `General` heap at `GPU VA=0x8000000000` (`res=0x5`).
   - Wired `BridgeAllocSyncPrimitiveBlock` (`G=2, F=0`, `fw_addr=0x40ff2000`, `size=4096`), `BridgeFreeSyncPrimitiveBlock`, and `BridgeSyncPrimSet` (`G=2, F=2`) to back `VkFence` in `src/dxt/dxt_icd.cpp`.
-- **Phase 3 (RGX Compute & Render Contexts — Verified Live):**
-  - Wired `BridgeRGXCreateComputeContext` (`G=129, F=0`, `compute_ctx=0x8`), `BridgeRGXCreateRenderContext` (`G=130, F=13`, `render_ctx=0x9`, `static_cmd_size=0x78`), and `BridgeRGXKickCDM` (`G=129, F=8`). Note: `BridgeRGXKickCDM` currently returns `0x3` (`PVRSRV_ERROR_INVALID_PARAMS`) on kick because `RGXFWIF_CMD_COMPUTE` / `work_est` / `sync_pmr` sub-fields require further `libsrv_um.so` trace decoding.
+- **Phase 3 (RGX Compute, Render & TDM Contexts + Hardware Kick — Verified Live):**
+  - Wired `BridgeRGXCreateComputeContext` (`G=129, F=0`, `compute_ctx=0x8`), `BridgeRGXCreateRenderContext` (`G=130, F=13`, `render_ctx=0x9`, `static_cmd_size=0x78`), `BridgeRGXTDMCreateTransferContext` (`G=137, F=0`, `tdm_ctx=0x9`), `BridgeRGXTDMSubmitTransfer2` (`G=137, F=4`), and `BridgeRGXKickCDM` (`G=129, F=8`, with `update_timeline = -1`).
+  - **Live Hardware Kick Verified:** `BridgeRGXKickCDM` succeeded on Pixel 10 Pro XL (`Submitted RGXKickCDM job_ref=4294967295`)!
+  - Note: `BridgeRGXTDMSubmitTransfer2` currently returns `0x3` (`PVRSRV_ERROR_INVALID_PARAMS`) with a zeroed 56-byte `tdm_cmd`; needs real `RGXFWIF_CMD_TDM` control stream base + flags.
 - **Phase 4 (SPIR-V -> USC2/PDS Shader Compiler & Pipeline APIs — Verified Live):**
   - `src/dxt/dxt_shader.h` / `src/dxt/dxt_shader.cpp`: SPIR-V binary parser (`OpEntryPoint`, `OpExecutionMode LocalSize`, `OpDecorate Binding/DescriptorSet`), USC2 packet emitter, PDS (`DOUTD`/`DOUTU`/`HALT`) encoder, and CDM (`CDMCTRL_KERNEL0` + `CDMCTRL_STREAM_TERMINATE`) stream generator.
   - Wired `vkCreateShaderModule`, `vkDestroyShaderModule`, `vkCreatePipelineLayout`, `vkDestroyPipelineLayout`, `vkCreateComputePipelines`, `vkCreateGraphicsPipelines`, `vkDestroyPipeline`, `vkCmdBindPipeline`, `vkCmdDispatch`, and `vkCmdDraw` into `src/dxt/dxt_icd.cpp`.
@@ -58,10 +60,9 @@ Created and live-verified a standalone open-source Vulkan 1.3 ICD with **zero ve
 
 ## 3. Immediate Next Steps for the Next AI Agent
 
-### Step 1: Finish `BridgeRGXKickCDM` (`0x3`) & `RGXKickTA3D2` Hardware Kick Submission
-1. Trace `libsrv_um.so` (`0x06fe70..0x0703c8`) / `vulkan.powervr.so` (`0x0bd18c`) under `RGXKickCDM` to resolve the remaining `PVRSRV_ERROR_INVALID_PARAMS` (`0x3`) field in `PvrBridgeKickCdmIn` (112 B) / `PvrRgxCmdCompute` (120 B).
-2. Wire `BridgeRGXTDMCreateTransferContext` (`G=137, F=0`, `in=44`) + `BridgeRGXTDMSubmitTransfer2` (`G=137, F=4`, `in=112`) for hardware DMA buffer copies/fills.
-3. Wire `BridgeRGXCreateHWRTDataSet` (`G=130, F=11`), `BridgeRGXCreateFreeList` (`G=130, F=12`), and `BridgeRGXKickTA3D2` (`G=130, F=10`, `in=256`).
+### Step 1: Populate Real `RGXFWIF_CMD_TDM` & `RGXKickTA3D2` Hardware Kick Submission
+1. Populate `RGXFWIF_CMD_TDM` (56 bytes) with `TDM_CTRL_STREAM_BASE` + `TDMCTRL_STREAM_TERMINATE` so `BridgeRGXTDMSubmitTransfer2` (`G=137, F=4`, `in=112`) executes hardware DMA buffer copies/fills.
+2. Wire `BridgeRGXCreateHWRTDataSet` (`G=130, F=11`), `BridgeRGXCreateFreeList` (`G=130, F=12`), and `BridgeRGXKickTA3D2` (`G=130, F=10`, `in=256`).
 
 ### Step 2: Expand SPIR-V -> USC2 Compiler & Android WSI
 - Expand `src/dxt/dxt_shader.cpp` (or integrate Mesa `spirv_to_nir` + `imagination/pvr` USC2 backend) to lower full ALU/SSBO/texture SPIR-V ops into DXT-48-1536 USC2 instructions and upload them to `USC Code` (`Heap[4]`) + `PDS Code and Data` (`Heap[3]`).

@@ -54,7 +54,11 @@ struct DxtDeviceObj {
     uintptr_t loader_magic = kIcdLoaderMagic;
     DxtPhysicalDevice* phys = nullptr;
     uint64_t devmem_ctx = 0;
+    uint64_t devmem_priv = 0;
     uint64_t general_heap = 0;
+    uint64_t compute_ctx = 0;
+    uint64_t render_ctx = 0;
+    uint64_t tdm_ctx = 0;
     uint64_t gpu_va_cursor = 0;
     dxt::DxtSyncBlock sync_block{};
     std::atomic<uint32_t> next_sync_idx{0};
@@ -357,13 +361,16 @@ VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateDevice(
     auto dev = std::make_unique<DxtDeviceObj>();
     dev->phys = phys;
     dev->queue.dev = dev.get();
-    // Create real GPU MMU virtual memory context + General heap + SyncPrimitiveBlock
-    if (phys->drm.create_devmem_ctx(&dev->devmem_ctx)) {
+    // Create real GPU MMU virtual memory context + General heap + RGX contexts + SyncPrimitiveBlock
+    if (phys->drm.create_devmem_ctx(&dev->devmem_ctx, &dev->devmem_priv)) {
         const auto& heaps = phys->drm.info().heaps;
         if (heaps.size() > 1) {
             phys->drm.create_devmem_heap(dev->devmem_ctx, 1, &dev->general_heap);
             dev->gpu_va_cursor = heaps[1].base_vaddr;
         }
+        phys->drm.create_compute_ctx(dev->devmem_ctx, dev->devmem_priv, &dev->compute_ctx);
+        phys->drm.create_render_ctx(dev->devmem_ctx, dev->devmem_priv, &dev->render_ctx);
+        phys->drm.create_tdm_ctx(dev->devmem_ctx, dev->devmem_priv, &dev->tdm_ctx);
     }
     phys->drm.alloc_sync_block(&dev->sync_block);
     *pDevice = reinterpret_cast<VkDevice>(dev.release());
@@ -375,6 +382,9 @@ VKAPI_ATTR void VKAPI_CALL dxt_vkDestroyDevice(VkDevice device, const VkAllocati
     auto* dev = reinterpret_cast<DxtDeviceObj*>(device);
     if (!dev) return;
     if (dev->phys) {
+        if (dev->tdm_ctx) dev->phys->drm.destroy_tdm_ctx(dev->tdm_ctx);
+        if (dev->render_ctx) dev->phys->drm.destroy_render_ctx(dev->render_ctx);
+        if (dev->compute_ctx) dev->phys->drm.destroy_compute_ctx(dev->compute_ctx);
         dev->phys->drm.free_sync_block(&dev->sync_block);
         if (dev->general_heap) dev->phys->drm.destroy_devmem_heap(dev->general_heap);
         if (dev->devmem_ctx) dev->phys->drm.destroy_devmem_ctx(dev->devmem_ctx);
