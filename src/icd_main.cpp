@@ -648,10 +648,61 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateDevice(
     PvrPNextArena arena;
     local_ci.pNext = arena.filter(pCreateInfo->pNext, is_filtered_device_stype);
 
+    // Sanitize spoofed features (e.g. textureCompressionBC) before forwarding to vendor HAL,
+    // which otherwise rejects vkCreateDevice with VK_ERROR_FEATURE_NOT_PRESENT (-8).
+    VkPhysicalDeviceFeatures hw_feats{};
+    if (disp->GetPhysicalDeviceFeatures) {
+        PvrX18Guard guard;
+        disp->GetPhysicalDeviceFeatures(physicalDevice, &hw_feats);
+    }
+    VkPhysicalDeviceFeatures local_feats{};
+    auto sanitize_feats = [&](VkPhysicalDeviceFeatures* f) {
+        if (!f) return;
+        f->textureCompressionBC = hw_feats.textureCompressionBC;
+        if (env_flag_enabled("PVR_ICD_SPOOF_PIPELINE_STATS")) {
+            f->pipelineStatisticsQuery = hw_feats.pipelineStatisticsQuery;
+        }
+    };
+    if (pCreateInfo->pEnabledFeatures) {
+        local_feats = *pCreateInfo->pEnabledFeatures;
+        sanitize_feats(&local_feats);
+        local_ci.pEnabledFeatures = &local_feats;
+    }
+    for (void* cur = const_cast<void*>(local_ci.pNext); cur;) {
+        auto* hdr = reinterpret_cast<VkBaseOutStructure*>(cur);
+        if (hdr->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) {
+            sanitize_feats(&reinterpret_cast<VkPhysicalDeviceFeatures2*>(cur)->features);
+        }
+        cur = hdr->pNext;
+    }
+
     VkResult res;
     {
         PvrX18Guard guard;
         res = disp->CreateDevice(physicalDevice, &local_ci, pAllocator, pDevice);
+    }
+    if (res == VK_ERROR_FEATURE_NOT_PRESENT && disp->GetPhysicalDeviceFeatures) {
+        // Intersect requested VkBool32 features with hardware-supported features and retry once.
+        auto intersect_feats = [&](VkPhysicalDeviceFeatures* f) {
+            if (!f) return;
+            auto* dst = reinterpret_cast<VkBool32*>(f);
+            const auto* src = reinterpret_cast<const VkBool32*>(&hw_feats);
+            constexpr size_t kBoolCount = sizeof(VkPhysicalDeviceFeatures) / sizeof(VkBool32);
+            for (size_t i = 0; i < kBoolCount; ++i) {
+                if (dst[i] && !src[i]) dst[i] = VK_FALSE;
+            }
+        };
+        intersect_feats(local_ci.pEnabledFeatures ? &local_feats : nullptr);
+        for (void* cur = const_cast<void*>(local_ci.pNext); cur;) {
+            auto* hdr = reinterpret_cast<VkBaseOutStructure*>(cur);
+            if (hdr->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) {
+                intersect_feats(&reinterpret_cast<VkPhysicalDeviceFeatures2*>(cur)->features);
+            }
+            cur = hdr->pNext;
+        }
+        PvrX18Guard guard;
+        res = disp->CreateDevice(physicalDevice, &local_ci, pAllocator, pDevice);
+        pvr_log("vkCreateDevice retry after hw_feats intersection -> res=%d", res);
     }
     pvr_log("vkCreateDevice -> res=%d dev=%p", res, pDevice ? *pDevice : nullptr);
     if (res != VK_SUCCESS || !pDevice || !*pDevice) {
