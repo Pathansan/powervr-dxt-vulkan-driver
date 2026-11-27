@@ -5,8 +5,10 @@
 #include "log.h"
 #include "x18_guard.h"
 
+#include <android/dlext.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <sys/mman.h>
 #include <stdio.h>
@@ -68,7 +70,22 @@ struct BackendLoader {
         initialized = true;
         pvr_log_init();
 
-        handle = dlopen("/vendor/lib64/hw/vulkan.powervr.so", RTLD_NOW | RTLD_LOCAL);
+        // First try loading via ANDROID_DLEXT_USE_LIBRARY_FD with a non-matching soname ("pvr_vendor_real.so")
+        // so GameNative/Adrenotools' hook_android_dlopen_ext("vulkan.powervr.so") does not intercept us into self-recursion.
+        int vfd = open("/vendor/lib64/hw/vulkan.powervr.so", O_RDONLY | O_CLOEXEC);
+        if (vfd >= 0) {
+            android_dlextinfo extinfo{};
+            extinfo.flags = ANDROID_DLEXT_USE_LIBRARY_FD;
+            extinfo.library_fd = vfd;
+            handle = android_dlopen_ext("pvr_vendor_real.so", RTLD_NOW | RTLD_LOCAL, &extinfo);
+            close(vfd);
+            if (!handle) {
+                pvr_log("android_dlopen_ext(USE_LIBRARY_FD) failed: %s; falling back to dlopen", dlerror());
+            }
+        }
+        if (!handle) {
+            handle = dlopen("/vendor/lib64/hw/vulkan.powervr.so", RTLD_NOW | RTLD_LOCAL);
+        }
         if (handle) {
             auto* hmi = reinterpret_cast<pvr_hw_module_t*>(dlsym(handle, "HMI"));
             if (hmi == &HMI) {
