@@ -366,6 +366,7 @@ VKAPI_ATTR VkResult VKAPI_CALL dxt_vkAllocateMemory(
     if (!dev || !pAllocateInfo || !pMemory) return VK_ERROR_INITIALIZATION_FAILED;
 
     uint64_t pvr_flags = PVR_MEMALLOC_GPU_READABLE | PVR_MEMALLOC_GPU_WRITEABLE |
+                         PVR_MEMALLOC_GPU_CACHE_INCOHERENT |
                          PVR_MEMALLOC_CPU_READABLE | PVR_MEMALLOC_CPU_WRITEABLE |
                          PVR_MEMALLOC_CPU_WRITE_COMBINE | PVR_MEMALLOC_ZERO_ON_ALLOC;
 

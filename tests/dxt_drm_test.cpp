@@ -45,6 +45,7 @@ int main(int argc, char** argv) {
 
     dxt::DxtBo bo{};
     uint64_t bo_flags = PVR_MEMALLOC_GPU_READABLE | PVR_MEMALLOC_GPU_WRITEABLE |
+                        PVR_MEMALLOC_GPU_CACHE_INCOHERENT |
                         PVR_MEMALLOC_CPU_READABLE | PVR_MEMALLOC_CPU_WRITEABLE |
                         PVR_MEMALLOC_CPU_WRITE_COMBINE | PVR_MEMALLOC_ZERO_ON_ALLOC;
     CHECK(drm.alloc_bo(65536, bo_flags, "dxt_probe_bo", &bo), "BridgePhysmemNewRamBackedPMR + DMA-BUF/GEM export");

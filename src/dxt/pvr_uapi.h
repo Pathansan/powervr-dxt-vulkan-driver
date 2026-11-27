@@ -132,13 +132,15 @@ static constexpr uint32_t PVRSRV_OK             = 0;
 static constexpr uint32_t PVRSRV_ERR_BRIDGE     = 0x25;
 
 // PMR allocation flags (PVRSRV_MEMALLOCFLAG_*)
-static constexpr uint32_t PVR_MEMALLOC_GPU_READABLE   = (1u << 0);
-static constexpr uint32_t PVR_MEMALLOC_GPU_WRITEABLE  = (1u << 1);
-static constexpr uint32_t PVR_MEMALLOC_CPU_READABLE   = (1u << 4);
-static constexpr uint32_t PVR_MEMALLOC_CPU_WRITEABLE  = (1u << 5);
-static constexpr uint32_t PVR_MEMALLOC_GPU_UNCACHED   = (1u << 8);
-static constexpr uint32_t PVR_MEMALLOC_CPU_WRITE_COMBINE = (2u << 11);
-static constexpr uint32_t PVR_MEMALLOC_ZERO_ON_ALLOC  = (1u << 31);
+static constexpr uint32_t PVR_MEMALLOC_GPU_READABLE        = (1u << 0);
+static constexpr uint32_t PVR_MEMALLOC_GPU_WRITEABLE       = (1u << 1);
+static constexpr uint32_t PVR_MEMALLOC_CPU_READABLE        = (1u << 4);
+static constexpr uint32_t PVR_MEMALLOC_CPU_WRITEABLE       = (1u << 5);
+static constexpr uint32_t PVR_MEMALLOC_GPU_CACHE_INCOHERENT = (1u << 8);
+static constexpr uint32_t PVR_MEMALLOC_GPU_UNCACHED        = (3u << 8);
+static constexpr uint32_t PVR_MEMALLOC_CPU_CACHE_INCOHERENT = (1u << 11);
+static constexpr uint32_t PVR_MEMALLOC_CPU_WRITE_COMBINE   = (2u << 11);
+static constexpr uint32_t PVR_MEMALLOC_ZERO_ON_ALLOC       = (1u << 31);
 
 // Packed wire structures proven from libsrv_um.so disassembly
 #pragma pack(push, 1)
