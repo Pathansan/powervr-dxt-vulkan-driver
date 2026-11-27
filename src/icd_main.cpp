@@ -172,6 +172,8 @@ struct DeviceDispatch {
     PFN_vkAllocateCommandBuffers AllocateCommandBuffers = nullptr;
     PFN_vkFreeCommandBuffers FreeCommandBuffers = nullptr;
     PFN_vkResetCommandBuffer ResetCommandBuffer = nullptr;
+    PFN_vkBeginCommandBuffer BeginCommandBuffer = nullptr;
+    PFN_vkCmdPipelineBarrier CmdPipelineBarrier = nullptr;
     PFN_vkAllocateMemory AllocateMemory = nullptr;
     PFN_vkFreeMemory FreeMemory = nullptr;
     PFN_vkMapMemory MapMemory = nullptr;
@@ -193,6 +195,7 @@ struct DeviceDispatch {
     PFN_vkGetDeviceProcAddr GetDeviceProcAddr = nullptr;
     bool has_external_fd = false;
     bool has_dma_buf = false;
+    bool cmdbuf_entry_barrier = false;
     uint32_t host_visible_type_mask = 0;
     uint32_t type_to_heap[VK_MAX_MEMORY_TYPES]{};
     std::vector<PendingStaging> pending_staging;
@@ -229,6 +232,7 @@ std::unordered_map<VkPhysicalDevice, InstanceDispatch*> g_phys_to_inst;
 std::unordered_map<VkDevice, DeviceDispatch*> g_devices;
 std::unordered_map<VkQueue, DeviceDispatch*> g_queue_to_dev;
 std::unordered_map<VkCommandBuffer, DeviceDispatch*> g_cmd_to_dev;
+std::unordered_set<VkCommandBuffer> g_cmd_secondary;
 std::unordered_map<VkImage, BcnImageInfo> g_bcn_images;
 std::unordered_map<VkBuffer, BufferBindInfo> g_buffer_binds;
 std::unordered_map<VkDeviceMemory, MemoryRecord> g_memories;
@@ -731,6 +735,9 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateDevice(
     ddisp->AllocateCommandBuffers = reinterpret_cast<PFN_vkAllocateCommandBuffers>(resolve_dev("vkAllocateCommandBuffers"));
     ddisp->FreeCommandBuffers = reinterpret_cast<PFN_vkFreeCommandBuffers>(resolve_dev("vkFreeCommandBuffers"));
     ddisp->ResetCommandBuffer = reinterpret_cast<PFN_vkResetCommandBuffer>(resolve_dev("vkResetCommandBuffer"));
+    ddisp->BeginCommandBuffer = reinterpret_cast<PFN_vkBeginCommandBuffer>(resolve_dev("vkBeginCommandBuffer"));
+    ddisp->CmdPipelineBarrier = reinterpret_cast<PFN_vkCmdPipelineBarrier>(resolve_dev("vkCmdPipelineBarrier"));
+    ddisp->cmdbuf_entry_barrier = !env_flag_enabled("PVR_ICD_DISABLE_CMDBUF_BARRIER");
     ddisp->AllocateMemory = reinterpret_cast<PFN_vkAllocateMemory>(resolve_dev("vkAllocateMemory"));
     ddisp->FreeMemory = reinterpret_cast<PFN_vkFreeMemory>(resolve_dev("vkFreeMemory"));
     ddisp->MapMemory = reinterpret_cast<PFN_vkMapMemory>(resolve_dev("vkMapMemory"));
@@ -1330,8 +1337,45 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkAllocateCommandBuffers(
     }
     if (res == VK_SUCCESS && pAllocateInfo && pCommandBuffers) {
         std::lock_guard<std::mutex> lock(g_state_mutex);
+        bool is_sec = (pAllocateInfo->level == VK_COMMAND_BUFFER_LEVEL_SECONDARY);
         for (uint32_t i = 0; i < pAllocateInfo->commandBufferCount; ++i) {
             g_cmd_to_dev[pCommandBuffers[i]] = ddisp;
+            if (is_sec) {
+                g_cmd_secondary.insert(pCommandBuffers[i]);
+            } else {
+                g_cmd_secondary.erase(pCommandBuffers[i]);
+            }
+        }
+    }
+    return res;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL pvr_vkBeginCommandBuffer(
+    VkCommandBuffer commandBuffer,
+    const VkCommandBufferBeginInfo* pBeginInfo) {
+    DeviceDispatch* ddisp = get_cmd_device(commandBuffer);
+    if (!ddisp || !ddisp->BeginCommandBuffer) return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult res;
+    {
+        PvrX18Guard guard;
+        res = ddisp->BeginCommandBuffer(commandBuffer, pBeginInfo);
+    }
+    if (res == VK_SUCCESS && ddisp->cmdbuf_entry_barrier && ddisp->CmdPipelineBarrier) {
+        bool is_sec = false;
+        {
+            std::lock_guard<std::mutex> lock(g_state_mutex);
+            is_sec = (g_cmd_secondary.find(commandBuffer) != g_cmd_secondary.end());
+        }
+        if (!is_sec) {
+            VkMemoryBarrier barrier{};
+            barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+            PvrX18Guard guard;
+            ddisp->CmdPipelineBarrier(commandBuffer,
+                                      VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                      VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                      0, 1, &barrier, 0, nullptr, 0, nullptr);
         }
     }
     return res;
@@ -1374,6 +1418,7 @@ VKAPI_ATTR void VKAPI_CALL pvr_vkFreeCommandBuffers(
                 }
             }
             g_cmd_to_dev.erase(pCommandBuffers[i]);
+            g_cmd_secondary.erase(pCommandBuffers[i]);
         }
     }
     recycle_staging_list(ddisp, orphaned);
@@ -1876,6 +1921,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL pvr_vkGetDeviceProcAddr(
     if (strcmp(pName, "vkAllocateCommandBuffers") == 0) return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkAllocateCommandBuffers);
     if (strcmp(pName, "vkFreeCommandBuffers") == 0) return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkFreeCommandBuffers);
     if (strcmp(pName, "vkResetCommandBuffer") == 0) return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkResetCommandBuffer);
+    if (strcmp(pName, "vkBeginCommandBuffer") == 0) return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkBeginCommandBuffer);
     if (strcmp(pName, "vkCreateImage") == 0) return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkCreateImage);
     if (strcmp(pName, "vkDestroyImage") == 0) return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkDestroyImage);
     if (strcmp(pName, "vkCreateImageView") == 0) return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkCreateImageView);
@@ -1940,6 +1986,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL pvr_vkGetInstanceProcAddr(
                 strcmp(pName, "vkAllocateCommandBuffers") == 0 ||
                 strcmp(pName, "vkFreeCommandBuffers") == 0 ||
                 strcmp(pName, "vkResetCommandBuffer") == 0 ||
+                strcmp(pName, "vkBeginCommandBuffer") == 0 ||
                 strcmp(pName, "vkCreateImage") == 0 ||
                 strcmp(pName, "vkDestroyImage") == 0 ||
                 strcmp(pName, "vkCreateImageView") == 0 ||
