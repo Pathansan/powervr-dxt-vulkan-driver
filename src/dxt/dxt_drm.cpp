@@ -198,10 +198,10 @@ bool DxtDevice::alloc_bo(uint64_t size, uint64_t flags, const char* label, DxtBo
     uint32_t mapping_idx = 0;
 
     PvrBridgeNewRamBackedPmrIn in{};
-    in.annotation_ptr = reinterpret_cast<uint64_t>(ann);
+    in.flags = flags;
     in.size = aligned_size;
     in.mapping_table_ptr = reinterpret_cast<uint64_t>(&mapping_idx);
-    in.flags = flags;
+    in.annotation_ptr = reinterpret_cast<uint64_t>(ann);
     in.annotation_len = static_cast<uint32_t>(strlen(ann) + 1);
     in.log2_page_size = 12; // 4 KiB pages
     in.phys_chunks = 1;
@@ -212,8 +212,10 @@ bool DxtDevice::alloc_bo(uint64_t size, uint64_t flags, const char* label, DxtBo
     PvrBridgeNewRamBackedPmrOut out{};
     out.error = PVRSRV_ERR_BRIDGE;
 
-    if (bridge_call(PVR_BRIDGE_MM, PVR_MM_PHYSMEM_NEW_RAM_BACKED_PMR, &in, sizeof(in), &out, sizeof(out)) != 0 ||
-        out.error != PVRSRV_OK || out.pmr_handle == 0) {
+    int rc = bridge_call(PVR_BRIDGE_MM, PVR_MM_PHYSMEM_NEW_RAM_BACKED_PMR, &in, sizeof(in), &out, sizeof(out));
+    if (rc != 0 || out.error != PVRSRV_OK || out.pmr_handle == 0) {
+        fprintf(stderr, "[dxt_drm] BridgePhysmemNewRamBackedPMR failed: rc=%d errno=%d out.error=0x%x pmr=0x%llx\n",
+                rc, errno, out.error, static_cast<unsigned long long>(out.pmr_handle));
         return false;
     }
 

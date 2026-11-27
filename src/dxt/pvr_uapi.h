@@ -202,12 +202,12 @@ struct PvrBridgeHeapDetailsOut {
 static_assert(sizeof(PvrBridgeHeapDetailsOut) == 52, "HeapDetailsOut == 52");
 
 // BridgePhysmemNewRamBackedPMR (G=6, F=8, in=56, out=20)
-// Offsets verified from 0x081670..0x0816b8
+// Offsets verified from libsrv_um.so 0x081670..0x0816b8 (+ caller 0x041e48..0x041e98)
 struct PvrBridgeNewRamBackedPmrIn {
-    uint64_t annotation_ptr;   // +0x00 (x6)
+    uint64_t flags;            // +0x00 (x6)
     uint64_t size;             // +0x08 (x1)
     uint64_t mapping_table_ptr;// +0x10 (x4)
-    uint64_t flags;            // +0x18 (x8)
+    uint64_t annotation_ptr;   // +0x18 (x8 = [x29, #0x10])
     uint32_t annotation_len;   // +0x20 (w7)
     uint32_t log2_page_size;   // +0x24 (w5)
     uint32_t phys_chunks;      // +0x28 (w2)
