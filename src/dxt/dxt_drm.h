@@ -43,11 +43,22 @@ struct DxtHardwareInfo {
 
 struct DxtBo {
     uint64_t pmr_handle = 0;
+    uint64_t reservation_handle = 0;
+    uint64_t gpu_vaddr = 0;
     uint64_t size = 0;
     int dmabuf_fd = -1;
     uint32_t gem_handle = 0;
     void* cpu_ptr = nullptr;
     bool placed = false;
+};
+
+struct DxtSyncBlock {
+    uint64_t sync_block_handle = 0;
+    uint64_t pmr_handle = 0;
+    uint32_t fw_addr = 0;
+    uint32_t size = 0;
+    int dmabuf_fd = -1;
+    volatile uint32_t* cpu_words = nullptr;
 };
 
 // Direct Linux DRM (/dev/dri/renderD128) + pvrsrvkm bridge client.
@@ -74,10 +85,19 @@ public:
     bool create_devmem_ctx(uint64_t* out_ctx);
     void destroy_devmem_ctx(uint64_t ctx);
 
+    bool create_devmem_heap(uint64_t devmem_ctx, uint32_t heap_index, uint64_t* out_heap);
+    void destroy_devmem_heap(uint64_t heap);
+
     bool alloc_bo(uint64_t size, uint64_t flags, const char* label, DxtBo* out_bo);
+    bool map_bo_gpu(uint64_t devmem_heap, uint64_t gpu_vaddr, uint64_t flags, DxtBo* bo);
+    void unmap_bo_gpu(DxtBo* bo);
     bool map_bo(DxtBo* bo, void* fixed_addr = nullptr);
     void unmap_bo(DxtBo* bo, bool reserve_va = false);
     void free_bo(DxtBo* bo);
+
+    bool alloc_sync_block(DxtSyncBlock* out_sync);
+    void free_sync_block(DxtSyncBlock* sync);
+    bool sync_prim_set(uint64_t sync_block_handle, uint32_t index, uint32_t value);
 
 private:
     bool query_drm_version();

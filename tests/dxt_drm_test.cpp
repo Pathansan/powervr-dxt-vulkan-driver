@@ -58,7 +58,32 @@ int main(int argc, char** argv) {
     words[1] = 0xCAFEBABEU;
     CHECK(words[0] == 0xDEADBEEFU && words[1] == 0xCAFEBABEU, "CPU write/readback on PMR DMA-BUF");
     printf("PASS: PMR DMA-BUF mmap write/readback verified (0x%08x, 0x%08x)\n", words[0], words[1]);
+
+    // Phase 2: GPU VA Heap creation + PMR mapping + SyncPrimitiveBlock
+    uint64_t general_heap = 0;
+    CHECK(drm.create_devmem_heap(devmem_ctx, 1, &general_heap) && general_heap != 0, "BridgeDevmemIntHeapCreate(General)");
+    uint64_t test_va = hi.heaps[1].base_vaddr;
+    CHECK(drm.map_bo_gpu(general_heap, test_va, bo_flags, &bo), "BridgeDevmemIntReserveRangeAndMapPMR");
+    printf("PASS: Mapped 64 KiB PMR into GPU VA=0x%llx (res=0x%llx)\n",
+           static_cast<unsigned long long>(bo.gpu_vaddr),
+           static_cast<unsigned long long>(bo.reservation_handle));
+
+    dxt::DxtSyncBlock sync{};
+    CHECK(drm.alloc_sync_block(&sync) && sync.sync_block_handle != 0, "BridgeAllocSyncPrimitiveBlock");
+    CHECK(drm.sync_prim_set(sync.sync_block_handle, 0, 0x12345678U), "BridgeSyncPrimSet");
+    printf("PASS: SyncPrimitiveBlock=0x%llx fw_addr=0x%x size=%u dmabuf_fd=%d",
+           static_cast<unsigned long long>(sync.sync_block_handle), sync.fw_addr, sync.size, sync.dmabuf_fd);
+    if (sync.cpu_words) {
+        printf(" word[0]=0x%08x\n", sync.cpu_words[0]);
+        CHECK(sync.cpu_words[0] == 0x12345678U, "SyncPrimSet CPU readback");
+    } else {
+        printf("\n");
+    }
+
+    drm.free_sync_block(&sync);
+    drm.unmap_bo_gpu(&bo);
     drm.free_bo(&bo);
+    drm.destroy_devmem_heap(general_heap);
     drm.destroy_devmem_ctx(devmem_ctx);
     drm.close_device();
 

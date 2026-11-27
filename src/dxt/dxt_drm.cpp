@@ -191,6 +191,61 @@ void DxtDevice::destroy_devmem_ctx(uint64_t ctx) {
     bridge_call(PVR_BRIDGE_MM, PVR_MM_DEVMEM_INT_CTX_DESTROY, &in, sizeof(in), &out, sizeof(out));
 }
 
+bool DxtDevice::create_devmem_heap(uint64_t devmem_ctx, uint32_t heap_index, uint64_t* out_heap) {
+    if (!is_connected() || devmem_ctx == 0 || !out_heap) return false;
+    PvrBridgeDevmemHeapCreateIn in{devmem_ctx, 0, heap_index};
+    PvrBridgeHandleErrorOut out{0, PVRSRV_ERR_BRIDGE};
+    int rc = bridge_call(PVR_BRIDGE_MM, PVR_MM_DEVMEM_INT_HEAP_CREATE, &in, sizeof(in), &out, sizeof(out));
+    if (rc != 0 || out.error != PVRSRV_OK || out.handle == 0) {
+        fprintf(stderr, "[dxt_drm] BridgeDevmemIntHeapCreate(idx=%u) failed: rc=%d out.error=0x%x\n",
+                heap_index, rc, out.error);
+        return false;
+    }
+    *out_heap = out.handle;
+    return true;
+}
+
+void DxtDevice::destroy_devmem_heap(uint64_t heap) {
+    if (!is_connected() || heap == 0) return;
+    PvrBridgeHandleIn in{heap};
+    PvrBridgeErrorOut out{PVRSRV_ERR_BRIDGE};
+    bridge_call(PVR_BRIDGE_MM, PVR_MM_DEVMEM_INT_HEAP_DESTROY, &in, sizeof(in), &out, sizeof(out));
+}
+
+bool DxtDevice::map_bo_gpu(uint64_t devmem_heap, uint64_t gpu_vaddr, uint64_t flags, DxtBo* bo) {
+    if (!is_connected() || devmem_heap == 0 || !bo || bo->pmr_handle == 0 || bo->size == 0) return false;
+    if (bo->reservation_handle != 0) return true;
+
+    PvrBridgeDevmemReserveAndMapIn in{};
+    in.gpu_vaddr = gpu_vaddr;
+    in.flags = flags & PVR_MEMALLOC_DEVMEM_MAP_MASK;
+    in.size = bo->size;
+    in.devmem_heap = devmem_heap;
+    in.pmr_handle = bo->pmr_handle;
+
+    PvrBridgeHandleErrorOut out{0, PVRSRV_ERR_BRIDGE};
+    int rc = bridge_call(PVR_BRIDGE_MM, PVR_MM_DEVMEM_INT_RESERVE_AND_MAP_PMR, &in, sizeof(in), &out, sizeof(out));
+    if (rc != 0 || out.error != PVRSRV_OK || out.handle == 0) {
+        fprintf(stderr, "[dxt_drm] BridgeDevmemIntReserveRangeAndMapPMR(va=0x%llx) failed: rc=%d out.error=0x%x\n",
+                static_cast<unsigned long long>(gpu_vaddr), rc, out.error);
+        return false;
+    }
+    bo->reservation_handle = out.handle;
+    bo->gpu_vaddr = gpu_vaddr;
+    return true;
+}
+
+void DxtDevice::unmap_bo_gpu(DxtBo* bo) {
+    if (!bo || bo->reservation_handle == 0) return;
+    if (is_connected()) {
+        PvrBridgeHandleIn in{bo->reservation_handle};
+        PvrBridgeErrorOut out{PVRSRV_ERR_BRIDGE};
+        bridge_call(PVR_BRIDGE_MM, PVR_MM_DEVMEM_INT_UNRESERVE_RANGE, &in, sizeof(in), &out, sizeof(out));
+    }
+    bo->reservation_handle = 0;
+    bo->gpu_vaddr = 0;
+}
+
 bool DxtDevice::alloc_bo(uint64_t size, uint64_t flags, const char* label, DxtBo* out_bo) {
     if (!is_connected() || !out_bo || size == 0) return false;
     uint64_t aligned_size = (size + 4095ULL) & ~4095ULL;
@@ -267,6 +322,9 @@ void DxtDevice::unmap_bo(DxtBo* bo, bool reserve_va) {
 
 void DxtDevice::free_bo(DxtBo* bo) {
     if (!bo) return;
+    if (bo->reservation_handle != 0) {
+        unmap_bo_gpu(bo);
+    }
     if (bo->cpu_ptr) {
         unmap_bo(bo, false);
     }
@@ -286,6 +344,69 @@ void DxtDevice::free_bo(DxtBo* bo) {
         bo->pmr_handle = 0;
     }
     bo->size = 0;
+}
+
+bool DxtDevice::alloc_sync_block(DxtSyncBlock* out_sync) {
+    if (!is_connected() || !out_sync) return false;
+    PvrBridgeAllocSyncPrimBlockOut out{};
+    out.error = PVRSRV_ERR_BRIDGE;
+    int rc = bridge_call(PVR_BRIDGE_SYNC, PVR_SYNC_ALLOC_PRIM_BLOCK, nullptr, 0, &out, sizeof(out));
+    if (rc != 0 || out.error != PVRSRV_OK || out.sync_block_handle == 0) {
+        fprintf(stderr, "[dxt_drm] BridgeAllocSyncPrimitiveBlock failed: rc=%d out.error=0x%x\n",
+                rc, out.error);
+        return false;
+    }
+
+    DxtSyncBlock sb{};
+    sb.sync_block_handle = out.sync_block_handle;
+    sb.pmr_handle = out.pmr_handle;
+    sb.fw_addr = out.fw_addr;
+    sb.size = out.size ? out.size : 4096;
+
+    if (sb.pmr_handle != 0) {
+        PvrBridgeHandleIn exp_in{sb.pmr_handle};
+        PvrBridgeExportDmaBufOut exp_out{PVRSRV_ERR_BRIDGE, -1};
+        if (bridge_call(PVR_BRIDGE_DMABUF, PVR_DMABUF_EXPORT, &exp_in, sizeof(exp_in), &exp_out, sizeof(exp_out)) == 0 &&
+            exp_out.error == PVRSRV_OK && exp_out.fd >= 0) {
+            sb.dmabuf_fd = exp_out.fd;
+            void* ptr = mmap(nullptr, sb.size, PROT_READ | PROT_WRITE, MAP_SHARED, sb.dmabuf_fd, 0);
+            if (ptr != MAP_FAILED) {
+                sb.cpu_words = reinterpret_cast<volatile uint32_t*>(ptr);
+            }
+        }
+    }
+
+    *out_sync = sb;
+    return true;
+}
+
+void DxtDevice::free_sync_block(DxtSyncBlock* sync) {
+    if (!sync) return;
+    if (sync->cpu_words) {
+        munmap(const_cast<uint32_t*>(sync->cpu_words), sync->size);
+        sync->cpu_words = nullptr;
+    }
+    if (sync->dmabuf_fd >= 0) {
+        close(sync->dmabuf_fd);
+        sync->dmabuf_fd = -1;
+    }
+    if (sync->sync_block_handle != 0 && is_connected()) {
+        PvrBridgeHandleIn in{sync->sync_block_handle};
+        PvrBridgeErrorOut out{PVRSRV_ERR_BRIDGE};
+        bridge_call(PVR_BRIDGE_SYNC, PVR_SYNC_FREE_PRIM_BLOCK, &in, sizeof(in), &out, sizeof(out));
+        sync->sync_block_handle = 0;
+    }
+    sync->pmr_handle = 0;
+    sync->fw_addr = 0;
+    sync->size = 0;
+}
+
+bool DxtDevice::sync_prim_set(uint64_t sync_block_handle, uint32_t index, uint32_t value) {
+    if (!is_connected() || sync_block_handle == 0) return false;
+    PvrBridgeSyncPrimSetIn in{sync_block_handle, index, value};
+    PvrBridgeErrorOut out{PVRSRV_ERR_BRIDGE};
+    int rc = bridge_call(PVR_BRIDGE_SYNC, PVR_SYNC_PRIM_SET, &in, sizeof(in), &out, sizeof(out));
+    return rc == 0 && out.error == PVRSRV_OK;
 }
 
 } // namespace dxt

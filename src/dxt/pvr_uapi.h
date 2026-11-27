@@ -98,6 +98,15 @@ enum PvrSrvCoreFunc : uint32_t {
     PVR_SRVCORE_GET_MAX_CLOCK_SPEED  = 21,
 };
 
+// Bridge Group 2 (SYNC) Function IDs
+enum PvrSyncFunc : uint32_t {
+    PVR_SYNC_ALLOC_PRIM_BLOCK = 0,
+    PVR_SYNC_FREE_PRIM_BLOCK  = 1,
+    PVR_SYNC_PRIM_SET         = 2,
+    PVR_SYNC_ALLOC_EVENT      = 7,
+    PVR_SYNC_FREE_EVENT       = 8,
+};
+
 // Bridge Group 6 (MM) Function IDs
 enum PvrMmFunc : uint32_t {
     PVR_MM_PMR_GET_UID                      = 2,
@@ -250,5 +259,58 @@ struct PvrBridgeDevmemCtxCreateOut {
     uint32_t reserved;          // +0x14
 };
 static_assert(sizeof(PvrBridgeDevmemCtxCreateOut) == 24, "DevmemCtxCreateOut == 24");
+
+// Generic 64-bit handle + 32-bit error output (12 bytes)
+struct PvrBridgeHandleErrorOut {
+    uint64_t handle; // +0x00
+    uint32_t error;  // +0x08
+};
+static_assert(sizeof(PvrBridgeHandleErrorOut) == 12, "HandleErrorOut == 12");
+
+// BridgeDevmemIntHeapCreate (G=6, F=11, in=16, out=12)
+struct PvrBridgeDevmemHeapCreateIn {
+    uint64_t devmem_ctx;      // +0x00
+    uint32_t heap_cfg_index;  // +0x08
+    uint32_t heap_index;      // +0x0c
+};
+static_assert(sizeof(PvrBridgeDevmemHeapCreateIn) == 16, "DevmemHeapCreateIn == 16");
+
+// BridgeDevmemIntReserveRange (G=6, F=15, in=32, out=12)
+struct PvrBridgeDevmemReserveRangeIn {
+    uint64_t gpu_vaddr;   // +0x00
+    uint64_t flags;       // +0x08 (masked with PVR_MEMALLOC_DEVMEM_MAP_MASK = 0x0c17bf33)
+    uint64_t size;        // +0x10
+    uint64_t devmem_heap; // +0x18
+};
+static_assert(sizeof(PvrBridgeDevmemReserveRangeIn) == 32, "DevmemReserveRangeIn == 32");
+
+// BridgeDevmemIntReserveRangeAndMapPMR (G=6, F=16, in=40, out=12)
+static constexpr uint64_t PVR_MEMALLOC_DEVMEM_MAP_MASK = 0x0c17bf33ULL;
+struct PvrBridgeDevmemReserveAndMapIn {
+    uint64_t gpu_vaddr;   // +0x00
+    uint64_t flags;       // +0x08 (masked with 0x0c17bf33)
+    uint64_t size;        // +0x10
+    uint64_t devmem_heap; // +0x18
+    uint64_t pmr_handle;  // +0x20
+};
+static_assert(sizeof(PvrBridgeDevmemReserveAndMapIn) == 40, "DevmemReserveAndMapIn == 40");
+
+// BridgeAllocSyncPrimitiveBlock (G=2, F=0, in=0, out=28)
+struct PvrBridgeAllocSyncPrimBlockOut {
+    uint64_t sync_block_handle; // +0x00
+    uint64_t pmr_handle;        // +0x08
+    uint32_t error;             // +0x10
+    uint32_t fw_addr;           // +0x14
+    uint32_t size;              // +0x18
+};
+static_assert(sizeof(PvrBridgeAllocSyncPrimBlockOut) == 28, "AllocSyncPrimBlockOut == 28");
+
+// BridgeSyncPrimSet (G=2, F=2, in=16, out=4)
+struct PvrBridgeSyncPrimSetIn {
+    uint64_t sync_block_handle; // +0x00
+    uint32_t index;             // +0x08
+    uint32_t value;             // +0x0c
+};
+static_assert(sizeof(PvrBridgeSyncPrimSetIn) == 16, "SyncPrimSetIn == 16");
 
 #pragma pack(pop)

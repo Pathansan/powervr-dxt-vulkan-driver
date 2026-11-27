@@ -53,6 +53,10 @@ struct DxtDeviceObj {
     uintptr_t loader_magic = kIcdLoaderMagic;
     DxtPhysicalDevice* phys = nullptr;
     uint64_t devmem_ctx = 0;
+    uint64_t general_heap = 0;
+    uint64_t gpu_va_cursor = 0;
+    dxt::DxtSyncBlock sync_block{};
+    std::atomic<uint32_t> next_sync_idx{0};
     DxtQueue queue{};
     std::mutex mu;
     std::atomic<uint64_t> allocated_bytes{0};
@@ -73,6 +77,8 @@ struct DxtBuffer {
 };
 
 struct DxtFence {
+    DxtDeviceObj* dev = nullptr;
+    uint32_t sync_idx = UINT32_MAX;
     std::atomic<bool> signaled{false};
 };
 
@@ -332,8 +338,15 @@ VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateDevice(
     auto dev = std::make_unique<DxtDeviceObj>();
     dev->phys = phys;
     dev->queue.dev = dev.get();
-    // Create real GPU MMU virtual memory context on /dev/dri/renderD128
-    phys->drm.create_devmem_ctx(&dev->devmem_ctx);
+    // Create real GPU MMU virtual memory context + General heap + SyncPrimitiveBlock
+    if (phys->drm.create_devmem_ctx(&dev->devmem_ctx)) {
+        const auto& heaps = phys->drm.info().heaps;
+        if (heaps.size() > 1) {
+            phys->drm.create_devmem_heap(dev->devmem_ctx, 1, &dev->general_heap);
+            dev->gpu_va_cursor = heaps[1].base_vaddr;
+        }
+    }
+    phys->drm.alloc_sync_block(&dev->sync_block);
     *pDevice = reinterpret_cast<VkDevice>(dev.release());
     return VK_SUCCESS;
 }
@@ -342,8 +355,10 @@ VKAPI_ATTR void VKAPI_CALL dxt_vkDestroyDevice(VkDevice device, const VkAllocati
     (void)pAllocator;
     auto* dev = reinterpret_cast<DxtDeviceObj*>(device);
     if (!dev) return;
-    if (dev->devmem_ctx && dev->phys) {
-        dev->phys->drm.destroy_devmem_ctx(dev->devmem_ctx);
+    if (dev->phys) {
+        dev->phys->drm.free_sync_block(&dev->sync_block);
+        if (dev->general_heap) dev->phys->drm.destroy_devmem_heap(dev->general_heap);
+        if (dev->devmem_ctx) dev->phys->drm.destroy_devmem_ctx(dev->devmem_ctx);
     }
     delete dev;
 }
@@ -377,6 +392,14 @@ VKAPI_ATTR VkResult VKAPI_CALL dxt_vkAllocateMemory(
 
     if (!dev->phys->drm.alloc_bo(pAllocateInfo->allocationSize, pvr_flags, "dxt_vk_mem", &mem->bo)) {
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+    if (dev->general_heap != 0) {
+        std::lock_guard<std::mutex> lk(dev->mu);
+        uint64_t align = 0x200000ULL; // 2 MiB GPU VA alignment
+        uint64_t va = (dev->gpu_va_cursor + align - 1) & ~(align - 1);
+        if (dev->phys->drm.map_bo_gpu(dev->general_heap, va, pvr_flags, &mem->bo)) {
+            dev->gpu_va_cursor = va + ((mem->bo.size + align - 1) & ~(align - 1));
+        }
     }
     dev->allocated_bytes.fetch_add(mem->bo.size);
     *pMemory = reinterpret_cast<VkDeviceMemory>(mem.release());
@@ -511,7 +534,18 @@ VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateFence(
     (void)device;
     (void)pAllocator;
     if (!pFence) return VK_ERROR_INITIALIZATION_FAILED;
+    auto* dev = reinterpret_cast<DxtDeviceObj*>(device);
     auto f = std::make_unique<DxtFence>();
+    f->dev = dev;
+    if (dev && dev->sync_block.sync_block_handle != 0) {
+        uint32_t max_words = dev->sync_block.size / sizeof(uint32_t);
+        uint32_t idx = dev->next_sync_idx.fetch_add(1);
+        if (idx < max_words) {
+            f->sync_idx = idx;
+            uint32_t init_val = (pCreateInfo && (pCreateInfo->flags & VK_FENCE_CREATE_SIGNALED_BIT)) ? 1u : 0u;
+            dev->phys->drm.sync_prim_set(dev->sync_block.sync_block_handle, idx, init_val);
+        }
+    }
     if (pCreateInfo && (pCreateInfo->flags & VK_FENCE_CREATE_SIGNALED_BIT)) {
         f->signaled.store(true);
     }
@@ -539,14 +573,23 @@ VKAPI_ATTR VkResult VKAPI_CALL dxt_vkWaitForFences(
 VKAPI_ATTR VkResult VKAPI_CALL dxt_vkGetFenceStatus(VkDevice device, VkFence fence) {
     (void)device;
     auto* f = reinterpret_cast<DxtFence*>(fence);
-    return (f && f->signaled.load()) ? VK_SUCCESS : VK_NOT_READY;
+    if (!f) return VK_NOT_READY;
+    if (f->sync_idx != UINT32_MAX && f->dev && f->dev->sync_block.cpu_words) {
+        return (f->dev->sync_block.cpu_words[f->sync_idx] != 0 || f->signaled.load()) ? VK_SUCCESS : VK_NOT_READY;
+    }
+    return f->signaled.load() ? VK_SUCCESS : VK_NOT_READY;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL dxt_vkResetFences(VkDevice device, uint32_t fenceCount, const VkFence* pFences) {
     (void)device;
     for (uint32_t i = 0; i < fenceCount; ++i) {
         auto* f = reinterpret_cast<DxtFence*>(pFences[i]);
-        if (f) f->signaled.store(false);
+        if (f) {
+            f->signaled.store(false);
+            if (f->sync_idx != UINT32_MAX && f->dev && f->dev->sync_block.sync_block_handle != 0) {
+                f->dev->phys->drm.sync_prim_set(f->dev->sync_block.sync_block_handle, f->sync_idx, 0u);
+            }
+        }
     }
     return VK_SUCCESS;
 }
