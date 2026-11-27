@@ -478,7 +478,7 @@ bool DxtDevice::kick_cdm(uint64_t compute_ctx, uint64_t cdm_ctrl_stream_gpu_va,
 
 bool DxtDevice::create_render_ctx(uint64_t devmem_ctx, uint64_t priv_data, uint64_t* out_render_ctx) {
     if (!is_connected() || devmem_ctx == 0 || !out_render_ctx) return false;
-    uint8_t static_cmd[256]{};
+    uint8_t static_cmd[120]{};
     uint8_t ta_notify[16]{};
     uint8_t td_notify[16]{};
 
@@ -489,6 +489,7 @@ bool DxtDevice::create_render_ctx(uint64_t devmem_ctx, uint64_t priv_data, uint6
     in.ta_notify_ptr = reinterpret_cast<uint64_t>(ta_notify);
     in.td_notify_ptr = reinterpret_cast<uint64_t>(td_notify);
     in.static_cmd_size = sizeof(static_cmd);
+    in.ccb_size = 0xf8;
 
     PvrBridgeHandleErrorOut out{0, PVRSRV_ERR_BRIDGE};
     int rc = bridge_call(PVR_BRIDGE_RGXTA3D, PVR_RGXTA3D_CREATE_RENDER_CTX, &in, sizeof(in), &out, sizeof(out));

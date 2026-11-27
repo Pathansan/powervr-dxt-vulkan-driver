@@ -349,8 +349,8 @@ struct PvrBridgeKickCdmIn {
     uint64_t compute_ctx;           // +0x08
     uint64_t update_sync_offset_ptr;// +0x10
     uint64_t update_sync_value_ptr; // +0x18
-    uint64_t cdm_cmd_ptr;           // +0x20 (120 bytes)
-    uint64_t work_est_cmd_ptr;      // +0x28
+    uint64_t work_est_cmd_ptr;      // +0x20
+    uint64_t cdm_cmd_ptr;           // +0x28 (120 bytes)
     uint64_t timeline_name_ptr;     // +0x30
     uint64_t update_sync_pmr_ptr;   // +0x38
     uint64_t sync_pmr_ptr;          // +0x40
