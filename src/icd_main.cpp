@@ -27,6 +27,10 @@ static bool env_flag_enabled(const char* name) {
     return val && val[0] == '1';
 }
 
+static bool bcn_emulation_enabled() {
+    return env_flag_enabled("PVR_ICD_EMULATE_BCN") || env_flag_enabled("PVR_ICD_SPOOF_BC");
+}
+
 static uint64_t read_meminfo_available_bytes() {
     FILE* f = fopen("/proc/meminfo", "r");
     if (!f) return 0;
@@ -115,6 +119,8 @@ struct InstanceDispatch {
     PFN_vkGetPhysicalDeviceMemoryProperties2 GetPhysicalDeviceMemoryProperties2 = nullptr;
     PFN_vkGetPhysicalDeviceFormatProperties GetPhysicalDeviceFormatProperties = nullptr;
     PFN_vkGetPhysicalDeviceFormatProperties2 GetPhysicalDeviceFormatProperties2 = nullptr;
+    PFN_vkGetPhysicalDeviceImageFormatProperties GetPhysicalDeviceImageFormatProperties = nullptr;
+    PFN_vkGetPhysicalDeviceImageFormatProperties2 GetPhysicalDeviceImageFormatProperties2 = nullptr;
     PFN_vkCreateDevice CreateDevice = nullptr;
     PFN_vkGetDeviceProcAddr GetDeviceProcAddr = nullptr;
     PFN_vkQueuePresentKHR QueuePresentKHR = nullptr;
@@ -123,6 +129,12 @@ struct InstanceDispatch {
 struct PendingStaging {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkDeviceSize capacity = 0;
+};
+
+struct InFlightStagingBatch {
+    VkFence fence = VK_NULL_HANDLE;
+    std::vector<PendingStaging> buffers;
 };
 
 struct DeviceDispatch {
@@ -134,8 +146,13 @@ struct DeviceDispatch {
     PFN_vkQueueWaitIdle QueueWaitIdle = nullptr;
     PFN_vkQueueSubmit QueueSubmit = nullptr;
     PFN_vkQueueSubmit2 QueueSubmit2 = nullptr;
+    PFN_vkCreateFence CreateFence = nullptr;
+    PFN_vkDestroyFence DestroyFence = nullptr;
+    PFN_vkResetFences ResetFences = nullptr;
+    PFN_vkGetFenceStatus GetFenceStatus = nullptr;
     PFN_vkAllocateCommandBuffers AllocateCommandBuffers = nullptr;
     PFN_vkFreeCommandBuffers FreeCommandBuffers = nullptr;
+    PFN_vkResetCommandBuffer ResetCommandBuffer = nullptr;
     PFN_vkAllocateMemory AllocateMemory = nullptr;
     PFN_vkFreeMemory FreeMemory = nullptr;
     PFN_vkMapMemory MapMemory = nullptr;
@@ -160,6 +177,11 @@ struct DeviceDispatch {
     uint32_t host_visible_type_mask = 0;
     uint32_t type_to_heap[VK_MAX_MEMORY_TYPES]{};
     std::vector<PendingStaging> pending_staging;
+    std::vector<PendingStaging> free_staging;
+    VkDeviceSize free_staging_bytes = 0;
+    std::vector<InFlightStagingBatch> in_flight_staging;
+    std::vector<VkFence> free_fences;
+    std::unordered_map<VkCommandBuffer, std::vector<PendingStaging>> cmd_staging;
 };
 
 struct BcnImageInfo {
@@ -288,6 +310,11 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateInstance(
     disp->GetPhysicalDeviceFormatProperties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties2>(resolve("vkGetPhysicalDeviceFormatProperties2"));
     if (!disp->GetPhysicalDeviceFormatProperties2) {
         disp->GetPhysicalDeviceFormatProperties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties2>(resolve("vkGetPhysicalDeviceFormatProperties2KHR"));
+    }
+    disp->GetPhysicalDeviceImageFormatProperties = reinterpret_cast<PFN_vkGetPhysicalDeviceImageFormatProperties>(resolve("vkGetPhysicalDeviceImageFormatProperties"));
+    disp->GetPhysicalDeviceImageFormatProperties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceImageFormatProperties2>(resolve("vkGetPhysicalDeviceImageFormatProperties2"));
+    if (!disp->GetPhysicalDeviceImageFormatProperties2) {
+        disp->GetPhysicalDeviceImageFormatProperties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceImageFormatProperties2>(resolve("vkGetPhysicalDeviceImageFormatProperties2KHR"));
     }
     disp->CreateDevice = reinterpret_cast<PFN_vkCreateDevice>(resolve("vkCreateDevice"));
     disp->GetDeviceProcAddr = reinterpret_cast<PFN_vkGetDeviceProcAddr>(resolve("vkGetDeviceProcAddr"));
@@ -627,8 +654,13 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateDevice(
     ddisp->QueueWaitIdle = reinterpret_cast<PFN_vkQueueWaitIdle>(resolve_dev("vkQueueWaitIdle"));
     ddisp->QueueSubmit = reinterpret_cast<PFN_vkQueueSubmit>(resolve_dev("vkQueueSubmit"));
     ddisp->QueueSubmit2 = reinterpret_cast<PFN_vkQueueSubmit2>(resolve_dev("vkQueueSubmit2"));
+    ddisp->CreateFence = reinterpret_cast<PFN_vkCreateFence>(resolve_dev("vkCreateFence"));
+    ddisp->DestroyFence = reinterpret_cast<PFN_vkDestroyFence>(resolve_dev("vkDestroyFence"));
+    ddisp->ResetFences = reinterpret_cast<PFN_vkResetFences>(resolve_dev("vkResetFences"));
+    ddisp->GetFenceStatus = reinterpret_cast<PFN_vkGetFenceStatus>(resolve_dev("vkGetFenceStatus"));
     ddisp->AllocateCommandBuffers = reinterpret_cast<PFN_vkAllocateCommandBuffers>(resolve_dev("vkAllocateCommandBuffers"));
     ddisp->FreeCommandBuffers = reinterpret_cast<PFN_vkFreeCommandBuffers>(resolve_dev("vkFreeCommandBuffers"));
+    ddisp->ResetCommandBuffer = reinterpret_cast<PFN_vkResetCommandBuffer>(resolve_dev("vkResetCommandBuffer"));
     ddisp->AllocateMemory = reinterpret_cast<PFN_vkAllocateMemory>(resolve_dev("vkAllocateMemory"));
     ddisp->FreeMemory = reinterpret_cast<PFN_vkFreeMemory>(resolve_dev("vkFreeMemory"));
     ddisp->MapMemory = reinterpret_cast<PFN_vkMapMemory>(resolve_dev("vkMapMemory"));
@@ -674,17 +706,132 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateDevice(
     return res;
 }
 
-static void flush_staging(DeviceDispatch* ddisp) {
+static constexpr VkDeviceSize kMaxFreeStagingPoolBytes = 32ULL * 1024ULL * 1024ULL;
+
+static void destroy_staging_list(DeviceDispatch* ddisp, const std::vector<PendingStaging>& list) {
     if (!ddisp) return;
-    std::vector<PendingStaging> to_free;
-    {
-        std::lock_guard<std::mutex> lock(g_state_mutex);
-        to_free.swap(ddisp->pending_staging);
-    }
-    for (const auto& s : to_free) {
+    for (const auto& s : list) {
         PvrX18Guard guard;
         if (s.buffer != VK_NULL_HANDLE && ddisp->DestroyBuffer) ddisp->DestroyBuffer(ddisp->device, s.buffer, nullptr);
         if (s.memory != VK_NULL_HANDLE && ddisp->FreeMemory) ddisp->FreeMemory(ddisp->device, s.memory, nullptr);
+    }
+}
+
+static void recycle_staging_list(DeviceDispatch* ddisp, std::vector<PendingStaging>& list) {
+    if (!ddisp || list.empty()) return;
+    std::vector<PendingStaging> overflow;
+    {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        for (const auto& s : list) {
+            if (s.capacity > 0 && ddisp->free_staging_bytes + s.capacity <= kMaxFreeStagingPoolBytes) {
+                ddisp->free_staging.push_back(s);
+                ddisp->free_staging_bytes += s.capacity;
+            } else {
+                overflow.push_back(s);
+            }
+        }
+    }
+    list.clear();
+    destroy_staging_list(ddisp, overflow);
+}
+
+static void reclaim_completed_staging(DeviceDispatch* ddisp) {
+    if (!ddisp || !ddisp->GetFenceStatus) return;
+    std::vector<InFlightStagingBatch> pending_batches;
+    {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        if (ddisp->in_flight_staging.empty()) return;
+        pending_batches.swap(ddisp->in_flight_staging);
+    }
+
+    std::vector<InFlightStagingBatch> still_running;
+    std::vector<PendingStaging> ready_buffers;
+    std::vector<VkFence> ready_fences;
+
+    for (auto& batch : pending_batches) {
+        VkResult st = VK_NOT_READY;
+        {
+            PvrX18Guard guard;
+            st = ddisp->GetFenceStatus(ddisp->device, batch.fence);
+        }
+        if (st == VK_SUCCESS) {
+            ready_buffers.insert(ready_buffers.end(), batch.buffers.begin(), batch.buffers.end());
+            if (ddisp->ResetFences) {
+                PvrX18Guard guard;
+                if (ddisp->ResetFences(ddisp->device, 1, &batch.fence) == VK_SUCCESS) {
+                    ready_fences.push_back(batch.fence);
+                    batch.fence = VK_NULL_HANDLE;
+                }
+            }
+            if (batch.fence != VK_NULL_HANDLE && ddisp->DestroyFence) {
+                PvrX18Guard guard;
+                ddisp->DestroyFence(ddisp->device, batch.fence, nullptr);
+            }
+        } else {
+            still_running.push_back(std::move(batch));
+        }
+    }
+
+    if (!still_running.empty() || !ready_fences.empty()) {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        for (auto& b : still_running) ddisp->in_flight_staging.push_back(std::move(b));
+        for (VkFence f : ready_fences) ddisp->free_fences.push_back(f);
+    }
+    recycle_staging_list(ddisp, ready_buffers);
+}
+
+static VkFence acquire_pool_fence(DeviceDispatch* ddisp) {
+    if (!ddisp || !ddisp->CreateFence) return VK_NULL_HANDLE;
+    {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        if (!ddisp->free_fences.empty()) {
+            VkFence f = ddisp->free_fences.back();
+            ddisp->free_fences.pop_back();
+            return f;
+        }
+    }
+    VkFenceCreateInfo fci{};
+    fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    VkFence f = VK_NULL_HANDLE;
+    PvrX18Guard guard;
+    if (ddisp->CreateFence(ddisp->device, &fci, nullptr, &f) == VK_SUCCESS) {
+        return f;
+    }
+    return VK_NULL_HANDLE;
+}
+
+static void flush_staging(DeviceDispatch* ddisp) {
+    if (!ddisp) return;
+    std::vector<PendingStaging> to_free;
+    std::vector<PendingStaging> free_pool;
+    std::vector<InFlightStagingBatch> inflight;
+    std::vector<VkFence> fences;
+    {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        to_free.swap(ddisp->pending_staging);
+        free_pool.swap(ddisp->free_staging);
+        ddisp->free_staging_bytes = 0;
+        inflight.swap(ddisp->in_flight_staging);
+        fences.swap(ddisp->free_fences);
+        for (auto& kv : ddisp->cmd_staging) {
+            to_free.insert(to_free.end(), kv.second.begin(), kv.second.end());
+        }
+        ddisp->cmd_staging.clear();
+    }
+    destroy_staging_list(ddisp, to_free);
+    destroy_staging_list(ddisp, free_pool);
+    for (auto& batch : inflight) {
+        destroy_staging_list(ddisp, batch.buffers);
+        if (batch.fence != VK_NULL_HANDLE && ddisp->DestroyFence) {
+            PvrX18Guard guard;
+            ddisp->DestroyFence(ddisp->device, batch.fence, nullptr);
+        }
+    }
+    for (VkFence f : fences) {
+        if (f != VK_NULL_HANDLE && ddisp->DestroyFence) {
+            PvrX18Guard guard;
+            ddisp->DestroyFence(ddisp->device, f, nullptr);
+        }
     }
 }
 
@@ -997,8 +1144,7 @@ VKAPI_ATTR void VKAPI_CALL pvr_vkGetPhysicalDeviceFormatProperties(
     VkFormatProperties* pFormatProperties) {
     InstanceDispatch* disp = get_phys_instance(physicalDevice);
     if (!disp || !disp->GetPhysicalDeviceFormatProperties) return;
-    VkFormat query_fmt = (pvr_is_bcn_format(format) &&
-                          (env_flag_enabled("PVR_ICD_EMULATE_BCN") || env_flag_enabled("PVR_ICD_SPOOF_BC")))
+    VkFormat query_fmt = (pvr_is_bcn_format(format) && bcn_emulation_enabled())
                              ? pvr_bcn_fallback_format(format)
                              : format;
     PvrX18Guard guard;
@@ -1011,12 +1157,49 @@ VKAPI_ATTR void VKAPI_CALL pvr_vkGetPhysicalDeviceFormatProperties2(
     VkFormatProperties2* pFormatProperties) {
     InstanceDispatch* disp = get_phys_instance(physicalDevice);
     if (!disp || !disp->GetPhysicalDeviceFormatProperties2) return;
-    VkFormat query_fmt = (pvr_is_bcn_format(format) &&
-                          (env_flag_enabled("PVR_ICD_EMULATE_BCN") || env_flag_enabled("PVR_ICD_SPOOF_BC")))
+    VkFormat query_fmt = (pvr_is_bcn_format(format) && bcn_emulation_enabled())
                              ? pvr_bcn_fallback_format(format)
                              : format;
     PvrX18Guard guard;
     disp->GetPhysicalDeviceFormatProperties2(physicalDevice, query_fmt, pFormatProperties);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL pvr_vkGetPhysicalDeviceImageFormatProperties(
+    VkPhysicalDevice physicalDevice,
+    VkFormat format,
+    VkImageType type,
+    VkImageTiling tiling,
+    VkImageUsageFlags usage,
+    VkImageCreateFlags flags,
+    VkImageFormatProperties* pImageFormatProperties) {
+    InstanceDispatch* disp = get_phys_instance(physicalDevice);
+    if (!disp || !disp->GetPhysicalDeviceImageFormatProperties) return VK_ERROR_INITIALIZATION_FAILED;
+    VkFormat query_fmt = format;
+    VkImageUsageFlags query_usage = usage;
+    if (pvr_is_bcn_format(format) && bcn_emulation_enabled()) {
+        query_fmt = pvr_bcn_fallback_format(format);
+        query_usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    }
+    PvrX18Guard guard;
+    return disp->GetPhysicalDeviceImageFormatProperties(
+        physicalDevice, query_fmt, type, tiling, query_usage, flags, pImageFormatProperties);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL pvr_vkGetPhysicalDeviceImageFormatProperties2(
+    VkPhysicalDevice physicalDevice,
+    const VkPhysicalDeviceImageFormatInfo2* pImageFormatInfo,
+    VkImageFormatProperties2* pImageFormatProperties) {
+    InstanceDispatch* disp = get_phys_instance(physicalDevice);
+    if (!disp || !disp->GetPhysicalDeviceImageFormatProperties2 || !pImageFormatInfo) {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    VkPhysicalDeviceImageFormatInfo2 local_info = *pImageFormatInfo;
+    if (pvr_is_bcn_format(local_info.format) && bcn_emulation_enabled()) {
+        local_info.format = pvr_bcn_fallback_format(local_info.format);
+        local_info.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    }
+    PvrX18Guard guard;
+    return disp->GetPhysicalDeviceImageFormatProperties2(physicalDevice, &local_info, pImageFormatProperties);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL pvr_vkAllocateCommandBuffers(
@@ -1039,18 +1222,46 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkAllocateCommandBuffers(
     return res;
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL pvr_vkResetCommandBuffer(
+    VkCommandBuffer commandBuffer,
+    VkCommandBufferResetFlags flags) {
+    DeviceDispatch* ddisp = get_cmd_device(commandBuffer);
+    if (!ddisp || !ddisp->ResetCommandBuffer) return VK_ERROR_INITIALIZATION_FAILED;
+    std::vector<PendingStaging> orphaned;
+    {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        auto it = ddisp->cmd_staging.find(commandBuffer);
+        if (it != ddisp->cmd_staging.end()) {
+            orphaned.swap(it->second);
+            ddisp->cmd_staging.erase(it);
+        }
+    }
+    recycle_staging_list(ddisp, orphaned);
+    PvrX18Guard guard;
+    return ddisp->ResetCommandBuffer(commandBuffer, flags);
+}
+
 VKAPI_ATTR void VKAPI_CALL pvr_vkFreeCommandBuffers(
     VkDevice device,
     VkCommandPool commandPool,
     uint32_t commandBufferCount,
     const VkCommandBuffer* pCommandBuffers) {
     DeviceDispatch* ddisp = get_device_dispatch(device);
+    std::vector<PendingStaging> orphaned;
     if (pCommandBuffers) {
         std::lock_guard<std::mutex> lock(g_state_mutex);
         for (uint32_t i = 0; i < commandBufferCount; ++i) {
+            if (ddisp) {
+                auto it = ddisp->cmd_staging.find(pCommandBuffers[i]);
+                if (it != ddisp->cmd_staging.end()) {
+                    orphaned.insert(orphaned.end(), it->second.begin(), it->second.end());
+                    ddisp->cmd_staging.erase(it);
+                }
+            }
             g_cmd_to_dev.erase(pCommandBuffers[i]);
         }
     }
+    recycle_staging_list(ddisp, orphaned);
     if (ddisp && ddisp->FreeCommandBuffers) {
         PvrX18Guard guard;
         ddisp->FreeCommandBuffers(device, commandPool, commandBufferCount, pCommandBuffers);
@@ -1073,7 +1284,7 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateImage(
                 pCreateInfo->usage);
     }
     VkImageCreateInfo local_ci = *pCreateInfo;
-    bool is_bcn = pvr_is_bcn_format(pCreateInfo->format);
+    bool is_bcn = pvr_is_bcn_format(pCreateInfo->format) && bcn_emulation_enabled();
     if (is_bcn) {
         local_ci.format = pvr_bcn_fallback_format(pCreateInfo->format);
         local_ci.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -1113,7 +1324,7 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkCreateImageView(
     DeviceDispatch* ddisp = get_device_dispatch(device);
     if (!ddisp || !ddisp->CreateImageView || !pCreateInfo) return VK_ERROR_INITIALIZATION_FAILED;
     VkImageViewCreateInfo local_ci = *pCreateInfo;
-    if (pvr_is_bcn_format(local_ci.format)) {
+    if (pvr_is_bcn_format(local_ci.format) && bcn_emulation_enabled()) {
         local_ci.format = pvr_bcn_fallback_format(local_ci.format);
     }
     PvrX18Guard guard;
@@ -1164,42 +1375,71 @@ static bool try_bcn_copy_upload(
     }
     if (total_dst_bytes == 0) return false;
 
-    VkBufferCreateInfo bci{};
-    bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-    bci.size = total_dst_bytes;
-    bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
     VkBuffer stg_buf = VK_NULL_HANDLE;
-    {
-        PvrX18Guard guard;
-        if (ddisp->CreateBuffer(ddisp->device, &bci, nullptr, &stg_buf) != VK_SUCCESS) return false;
-    }
-    VkMemoryRequirements mr{};
-    {
-        PvrX18Guard guard;
-        ddisp->GetBufferMemoryRequirements(ddisp->device, stg_buf, &mr);
-    }
-    uint32_t mask = mr.memoryTypeBits & ddisp->host_visible_type_mask;
-    if (mask == 0) {
-        PvrX18Guard guard;
-        ddisp->DestroyBuffer(ddisp->device, stg_buf, nullptr);
-        return false;
-    }
-    uint32_t mem_type = static_cast<uint32_t>(__builtin_ctz(mask));
-    VkMemoryAllocateInfo mai{};
-    mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    mai.allocationSize = mr.size;
-    mai.memoryTypeIndex = mem_type;
-
     VkDeviceMemory stg_mem = VK_NULL_HANDLE;
+    VkDeviceSize stg_cap = 0;
+
+    // Try reusable staging pool first (best-fit >= total_dst_bytes, <= 2x)
     {
-        PvrX18Guard guard;
-        if (ddisp->AllocateMemory(ddisp->device, &mai, nullptr, &stg_mem) != VK_SUCCESS) {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        size_t best_idx = SIZE_MAX;
+        VkDeviceSize best_cap = UINT64_MAX;
+        for (size_t i = 0; i < ddisp->free_staging.size(); ++i) {
+            const auto& cand = ddisp->free_staging[i];
+            if (cand.capacity >= total_dst_bytes && cand.capacity <= total_dst_bytes * 2 &&
+                cand.capacity < best_cap) {
+                best_cap = cand.capacity;
+                best_idx = i;
+            }
+        }
+        if (best_idx != SIZE_MAX) {
+            const auto chosen = ddisp->free_staging[best_idx];
+            stg_buf = chosen.buffer;
+            stg_mem = chosen.memory;
+            stg_cap = chosen.capacity;
+            ddisp->free_staging_bytes -= stg_cap;
+            ddisp->free_staging[best_idx] = ddisp->free_staging.back();
+            ddisp->free_staging.pop_back();
+        }
+    }
+
+    if (stg_buf == VK_NULL_HANDLE) {
+        VkBufferCreateInfo bci{};
+        bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        bci.size = total_dst_bytes;
+        bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+        {
+            PvrX18Guard guard;
+            if (ddisp->CreateBuffer(ddisp->device, &bci, nullptr, &stg_buf) != VK_SUCCESS) return false;
+        }
+        VkMemoryRequirements mr{};
+        {
+            PvrX18Guard guard;
+            ddisp->GetBufferMemoryRequirements(ddisp->device, stg_buf, &mr);
+        }
+        uint32_t mask = mr.memoryTypeBits & ddisp->host_visible_type_mask;
+        if (mask == 0) {
+            PvrX18Guard guard;
             ddisp->DestroyBuffer(ddisp->device, stg_buf, nullptr);
             return false;
         }
-        ddisp->BindBufferMemory(ddisp->device, stg_buf, stg_mem, 0);
+        uint32_t mem_type = static_cast<uint32_t>(__builtin_ctz(mask));
+        VkMemoryAllocateInfo mai{};
+        mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        mai.allocationSize = mr.size;
+        mai.memoryTypeIndex = mem_type;
+
+        {
+            PvrX18Guard guard;
+            if (ddisp->AllocateMemory(ddisp->device, &mai, nullptr, &stg_mem) != VK_SUCCESS) {
+                ddisp->DestroyBuffer(ddisp->device, stg_buf, nullptr);
+                return false;
+            }
+            ddisp->BindBufferMemory(ddisp->device, stg_buf, stg_mem, 0);
+        }
+        stg_cap = mr.size;
     }
 
     void* dst_ptr = nullptr;
@@ -1250,7 +1490,7 @@ static bool try_bcn_copy_upload(
     }
     {
         std::lock_guard<std::mutex> lock(g_state_mutex);
-        ddisp->pending_staging.push_back({stg_buf, stg_mem});
+        ddisp->cmd_staging[commandBuffer].push_back({stg_buf, stg_mem, stg_cap});
     }
     return true;
 }
@@ -1341,20 +1581,108 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkQueueWaitIdle(VkQueue queue) {
     return ddisp->QueueWaitIdle(queue);
 }
 
+static std::vector<PendingStaging> take_submitted_staging(DeviceDispatch* ddisp, const VkCommandBuffer* cmds, uint32_t count) {
+    std::vector<PendingStaging> out;
+    if (!ddisp || !cmds || count == 0) return out;
+    std::lock_guard<std::mutex> lock(g_state_mutex);
+    for (uint32_t i = 0; i < count; ++i) {
+        auto it = ddisp->cmd_staging.find(cmds[i]);
+        if (it != ddisp->cmd_staging.end()) {
+            out.insert(out.end(), it->second.begin(), it->second.end());
+            ddisp->cmd_staging.erase(it);
+        }
+    }
+    return out;
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL pvr_vkQueueSubmit(
     VkQueue queue, uint32_t submitCount, const VkSubmitInfo* pSubmits, VkFence fence) {
     DeviceDispatch* ddisp = get_queue_device(queue);
     if (!ddisp || !ddisp->QueueSubmit) return VK_ERROR_INITIALIZATION_FAILED;
-    PvrX18Guard guard;
-    return ddisp->QueueSubmit(queue, submitCount, pSubmits, fence);
+    reclaim_completed_staging(ddisp);
+
+    std::vector<PendingStaging> batch_staging;
+    if (pSubmits) {
+        for (uint32_t i = 0; i < submitCount; ++i) {
+            auto part = take_submitted_staging(ddisp, pSubmits[i].pCommandBuffers, pSubmits[i].commandBufferCount);
+            batch_staging.insert(batch_staging.end(), part.begin(), part.end());
+        }
+    }
+
+    VkFence track_fence = VK_NULL_HANDLE;
+    if (!batch_staging.empty() && fence == VK_NULL_HANDLE) {
+        track_fence = acquire_pool_fence(ddisp);
+    }
+
+    VkResult res;
+    {
+        PvrX18Guard guard;
+        res = ddisp->QueueSubmit(queue, submitCount, pSubmits,
+                                 (track_fence != VK_NULL_HANDLE) ? track_fence : fence);
+    }
+
+    if (!batch_staging.empty()) {
+        if (res == VK_SUCCESS && track_fence != VK_NULL_HANDLE) {
+            std::lock_guard<std::mutex> lock(g_state_mutex);
+            ddisp->in_flight_staging.push_back({track_fence, std::move(batch_staging)});
+        } else if (res == VK_SUCCESS && fence != VK_NULL_HANDLE && ddisp->GetFenceStatus) {
+            std::lock_guard<std::mutex> lock(g_state_mutex);
+            ddisp->pending_staging.insert(ddisp->pending_staging.end(), batch_staging.begin(), batch_staging.end());
+        } else {
+            if (track_fence != VK_NULL_HANDLE) {
+                std::lock_guard<std::mutex> lock(g_state_mutex);
+                ddisp->free_fences.push_back(track_fence);
+            }
+            std::lock_guard<std::mutex> lock(g_state_mutex);
+            ddisp->pending_staging.insert(ddisp->pending_staging.end(), batch_staging.begin(), batch_staging.end());
+        }
+    }
+    return res;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL pvr_vkQueueSubmit2(
     VkQueue queue, uint32_t submitCount, const VkSubmitInfo2* pSubmits, VkFence fence) {
     DeviceDispatch* ddisp = get_queue_device(queue);
     if (!ddisp || !ddisp->QueueSubmit2) return VK_ERROR_INITIALIZATION_FAILED;
-    PvrX18Guard guard;
-    return ddisp->QueueSubmit2(queue, submitCount, pSubmits, fence);
+    reclaim_completed_staging(ddisp);
+
+    std::vector<PendingStaging> batch_staging;
+    if (pSubmits) {
+        std::vector<VkCommandBuffer> cbs;
+        for (uint32_t i = 0; i < submitCount; ++i) {
+            for (uint32_t j = 0; j < pSubmits[i].commandBufferInfoCount; ++j) {
+                cbs.push_back(pSubmits[i].pCommandBufferInfos[j].commandBuffer);
+            }
+        }
+        batch_staging = take_submitted_staging(ddisp, cbs.data(), static_cast<uint32_t>(cbs.size()));
+    }
+
+    VkFence track_fence = VK_NULL_HANDLE;
+    if (!batch_staging.empty() && fence == VK_NULL_HANDLE) {
+        track_fence = acquire_pool_fence(ddisp);
+    }
+
+    VkResult res;
+    {
+        PvrX18Guard guard;
+        res = ddisp->QueueSubmit2(queue, submitCount, pSubmits,
+                                  (track_fence != VK_NULL_HANDLE) ? track_fence : fence);
+    }
+
+    if (!batch_staging.empty()) {
+        if (res == VK_SUCCESS && track_fence != VK_NULL_HANDLE) {
+            std::lock_guard<std::mutex> lock(g_state_mutex);
+            ddisp->in_flight_staging.push_back({track_fence, std::move(batch_staging)});
+        } else {
+            if (track_fence != VK_NULL_HANDLE) {
+                std::lock_guard<std::mutex> lock(g_state_mutex);
+                ddisp->free_fences.push_back(track_fence);
+            }
+            std::lock_guard<std::mutex> lock(g_state_mutex);
+            ddisp->pending_staging.insert(ddisp->pending_staging.end(), batch_staging.begin(), batch_staging.end());
+        }
+    }
+    return res;
 }
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL pvr_vkGetDeviceProcAddr(
@@ -1382,6 +1710,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL pvr_vkGetDeviceProcAddr(
     if (strcmp(pName, "vkCreateComputePipelines") == 0) return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkCreateComputePipelines);
     if (strcmp(pName, "vkAllocateCommandBuffers") == 0) return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkAllocateCommandBuffers);
     if (strcmp(pName, "vkFreeCommandBuffers") == 0) return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkFreeCommandBuffers);
+    if (strcmp(pName, "vkResetCommandBuffer") == 0) return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkResetCommandBuffer);
     if (strcmp(pName, "vkCreateImage") == 0) return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkCreateImage);
     if (strcmp(pName, "vkDestroyImage") == 0) return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkDestroyImage);
     if (strcmp(pName, "vkCreateImageView") == 0) return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkCreateImageView);
@@ -1424,6 +1753,10 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL pvr_vkGetInstanceProcAddr(
         return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkGetPhysicalDeviceFormatProperties);
     if (strcmp(pName, "vkGetPhysicalDeviceFormatProperties2") == 0 || strcmp(pName, "vkGetPhysicalDeviceFormatProperties2KHR") == 0)
         return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkGetPhysicalDeviceFormatProperties2);
+    if (strcmp(pName, "vkGetPhysicalDeviceImageFormatProperties") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkGetPhysicalDeviceImageFormatProperties);
+    if (strcmp(pName, "vkGetPhysicalDeviceImageFormatProperties2") == 0 || strcmp(pName, "vkGetPhysicalDeviceImageFormatProperties2KHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkGetPhysicalDeviceImageFormatProperties2);
     if (strcmp(pName, "vkCreateDevice") == 0) return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkCreateDevice);
     if (strcmp(pName, "vkGetDeviceProcAddr") == 0) return reinterpret_cast<PFN_vkVoidFunction>(pvr_vkGetDeviceProcAddr);
 
@@ -1441,6 +1774,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL pvr_vkGetInstanceProcAddr(
                 strcmp(pName, "vkCreateComputePipelines") == 0 ||
                 strcmp(pName, "vkAllocateCommandBuffers") == 0 ||
                 strcmp(pName, "vkFreeCommandBuffers") == 0 ||
+                strcmp(pName, "vkResetCommandBuffer") == 0 ||
                 strcmp(pName, "vkCreateImage") == 0 ||
                 strcmp(pName, "vkDestroyImage") == 0 ||
                 strcmp(pName, "vkCreateImageView") == 0 ||

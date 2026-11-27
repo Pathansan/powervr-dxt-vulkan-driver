@@ -73,6 +73,7 @@ int main(int argc, char** argv) {
     auto pGetProps2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(gipa(inst, "vkGetPhysicalDeviceProperties2"));
     auto pGetMemProps2 = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties2>(gipa(inst, "vkGetPhysicalDeviceMemoryProperties2"));
     auto pGetFormatProps = reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(gipa(inst, "vkGetPhysicalDeviceFormatProperties"));
+    auto pGetImageFormatProps = reinterpret_cast<PFN_vkGetPhysicalDeviceImageFormatProperties>(gipa(inst, "vkGetPhysicalDeviceImageFormatProperties"));
     auto pGetQueueFamily = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(gipa(inst, "vkGetPhysicalDeviceQueueFamilyProperties"));
     auto pCreateDevice = reinterpret_cast<PFN_vkCreateDevice>(gipa(inst, "vkCreateDevice"));
     auto pGetDeviceProcAddr = reinterpret_cast<PFN_vkGetDeviceProcAddr>(gipa(inst, "vkGetDeviceProcAddr"));
@@ -114,6 +115,16 @@ int main(int argc, char** argv) {
     CHECK((bc1_fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0,
           "BC1_RGBA_UNORM format properties emulated");
     printf("PASS: BC1 format features=0x%x\n", bc1_fp.optimalTilingFeatures);
+
+    if (pGetImageFormatProps) {
+        VkImageFormatProperties bc1_ifp{};
+        VkResult ifp_res = pGetImageFormatProps(
+            phys[0], VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_IMAGE_TYPE_2D,
+            VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_SAMPLED_BIT, 0, &bc1_ifp);
+        CHECK(ifp_res == VK_SUCCESS && bc1_ifp.maxExtent.width > 0,
+              "BC1_RGBA_UNORM image format properties emulated");
+        printf("PASS: BC1 image maxExtent=%ux%u\n", bc1_ifp.maxExtent.width, bc1_ifp.maxExtent.height);
+    }
 
     PvrVkPhysicalDeviceMemoryBudgetPropertiesEXT budget{};
     budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
