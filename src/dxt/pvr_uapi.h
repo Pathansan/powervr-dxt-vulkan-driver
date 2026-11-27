@@ -1,0 +1,252 @@
+#pragma once
+
+#include <stdint.h>
+#include <sys/ioctl.h>
+
+// Reverse-engineered Linux DRM & Imagination pvrsrvkm UAPI for:
+//   Google Pixel 10 Pro XL (Tensor G5 / PowerVR DXT-48-1536 MC1)
+//   BVNC: 71.2.2448.1212 (0x00470002099004bc)
+//   DDK:  26.1 (0x001a0001), Build: 0x006a5136 (6967606)
+//   Device: /dev/dri/renderD128 (DRIVER=pvrsrvkm, OF_COMPATIBLE=google,lga-gpu / img,gpu)
+
+#define PVR_DRM_IOCTL_BASE 'd'
+#define PVR_DRM_COMMAND_BASE 0x40
+
+// Standard Linux DRM ioctls used by libsrv_um.so
+struct pvr_drm_version {
+    int version_major;
+    int version_minor;
+    int version_patchlevel;
+    size_t name_len;
+    char* name;
+    size_t date_len;
+    char* date;
+    size_t desc_len;
+    char* desc;
+};
+
+struct pvr_drm_gem_close {
+    uint32_t handle;
+    uint32_t pad;
+};
+
+struct pvr_drm_prime_handle {
+    uint32_t handle;
+    uint32_t flags;
+    int32_t fd;
+};
+
+#define PVR_DRM_IOCTL_VERSION            _IOWR(PVR_DRM_IOCTL_BASE, 0x00, struct pvr_drm_version)      // 0xC0406400
+#define PVR_DRM_IOCTL_GEM_CLOSE          _IOW(PVR_DRM_IOCTL_BASE,  0x09, struct pvr_drm_gem_close)    // 0x40086409
+#define PVR_DRM_IOCTL_PRIME_HANDLE_TO_FD _IOWR(PVR_DRM_IOCTL_BASE, 0x2d, struct pvr_drm_prime_handle) // 0xC00C642D
+
+// Master pvrsrvkm bridge ioctl (proven at libsrv_um.so 0x03ba90: mov w1, #0x6440; movk w1, #0xc020, lsl #16)
+struct drm_pvr_srvkm_cmd {
+    uint32_t bridge_id;
+    uint32_t bridge_func_id;
+    uint64_t in_data_ptr;
+    uint64_t out_data_ptr;
+    uint32_t in_data_size;
+    uint32_t out_data_size;
+};
+
+static_assert(sizeof(struct drm_pvr_srvkm_cmd) == 32, "drm_pvr_srvkm_cmd must be 32 bytes");
+#define DRM_IOCTL_PVR_SRVKM_CMD _IOWR(PVR_DRM_IOCTL_BASE, PVR_DRM_COMMAND_BASE + 0x00, struct drm_pvr_srvkm_cmd) // 0xC0206440
+
+// Sync timeline / export fence ioctls observed in libsrv_um.so (0x07e3d8..0x07f154)
+#define PVR_SYNC_IOC_RENAME              0x40206441U
+#define PVR_SYNC_IOC_FORCE_SW_ONLY       0x00006442U
+#define PVR_SW_SYNC_IOC_CREATE_FENCE     0xC0306443U
+#define PVR_SW_SYNC_IOC_INC              0x80086444U
+#define PVR_EXP_FENCE_SYNC_FORCE         0xC0306446U
+#define PVR_SYNC_CREATE_EXPORT_FENCE_CMD 0xC0306447U
+
+// Bridge Group IDs (extracted from all 144 call sites to 0x03ba90 in libsrv_um.so)
+enum PvrBridgeGroup : uint32_t {
+    PVR_BRIDGE_SRVCORE        = 1,
+    PVR_BRIDGE_SYNC           = 2,
+    PVR_BRIDGE_MM             = 6,
+    PVR_BRIDGE_MMEXTMEM       = 8,
+    PVR_BRIDGE_DMABUF         = 11,
+    PVR_BRIDGE_CACHE          = 13,
+    PVR_BRIDGE_PVRTL          = 15,
+    PVR_BRIDGE_DEVMEMHISTORY  = 19,
+    PVR_BRIDGE_MMWRAPEXTMEM   = 22,
+    PVR_BRIDGE_SYNCTRACKING   = 23,
+    PVR_BRIDGE_DI             = 25,
+    PVR_BRIDGE_RGXCMP         = 129,
+    PVR_BRIDGE_RGXTA3D        = 130,
+    PVR_BRIDGE_RGXFWDBG       = 132,
+    PVR_BRIDGE_RGXHWPERF      = 134,
+    PVR_BRIDGE_RGXKICKSYNC    = 136,
+    PVR_BRIDGE_RGXTQ2         = 137,
+    PVR_BRIDGE_RGXTIMERQUERY  = 138,
+};
+
+// Bridge Group 1 (SRVCORE) Function IDs
+enum PvrSrvCoreFunc : uint32_t {
+    PVR_SRVCORE_CONNECT              = 0,
+    PVR_SRVCORE_DISCONNECT           = 1,
+    PVR_SRVCORE_GET_DEV_CLOCK_SPEED  = 8,
+    PVR_SRVCORE_ALIGNMENT_CHECK      = 10,
+    PVR_SRVCORE_GET_DEVICE_STATUS    = 11,
+    PVR_SRVCORE_GET_MULTICORE_INFO   = 12,
+    PVR_SRVCORE_GET_SLC_SIZE         = 17,
+    PVR_SRVCORE_GET_SOC_FREQ         = 18,
+    PVR_SRVCORE_GET_PLATFORM_INFO    = 19,
+    PVR_SRVCORE_GET_USC_TIMER_FREQ   = 20,
+    PVR_SRVCORE_GET_MAX_CLOCK_SPEED  = 21,
+};
+
+// Bridge Group 6 (MM) Function IDs
+enum PvrMmFunc : uint32_t {
+    PVR_MM_PMR_GET_UID                      = 2,
+    PVR_MM_PMR_UNREF_PMR                    = 7,
+    PVR_MM_PHYSMEM_NEW_RAM_BACKED_PMR       = 8,
+    PVR_MM_DEVMEM_INT_CTX_CREATE            = 9,
+    PVR_MM_DEVMEM_INT_CTX_DESTROY           = 10,
+    PVR_MM_DEVMEM_INT_HEAP_CREATE           = 11,
+    PVR_MM_DEVMEM_INT_HEAP_DESTROY          = 12,
+    PVR_MM_DEVMEM_INT_RESERVE_RANGE         = 15,
+    PVR_MM_DEVMEM_INT_RESERVE_AND_MAP_PMR   = 16,
+    PVR_MM_DEVMEM_INT_UNRESERVE_RANGE       = 17,
+    PVR_MM_HEAP_CFG_HEAP_COUNT              = 23,
+    PVR_MM_HEAP_CFG_HEAP_DETAILS            = 25,
+    PVR_MM_GET_DEFAULT_PHYSICAL_HEAP        = 28,
+};
+
+// Bridge Group 11 (DMABUF) Function IDs
+enum PvrDmaBufFunc : uint32_t {
+    PVR_DMABUF_IMPORT         = 0,
+    PVR_DMABUF_EXPORT         = 1,
+    PVR_DMABUF_EXPORT_GEM     = 2,
+    PVR_DMABUF_IMPORT_SPARSE  = 3,
+};
+
+// Handshake constants proven at libsrv_um.so 0x03b494..0x03b4bc
+static constexpr uint32_t PVR_DDK_BUILD_OPTIONS = 0x80020010U;
+static constexpr uint32_t PVR_DDK_VERSION       = 0x001a0001U; // 26.1
+static constexpr uint32_t PVR_DDK_BUILD         = 0x006a5136U; // 6967606
+static constexpr uint32_t PVR_CONNECT_FLAGS     = 0x00000020U; // Native fence sync
+static constexpr uint32_t PVRSRV_OK             = 0;
+static constexpr uint32_t PVRSRV_ERR_BRIDGE     = 0x25;
+
+// PMR allocation flags (PVRSRV_MEMALLOCFLAG_*)
+static constexpr uint32_t PVR_MEMALLOC_GPU_READABLE   = (1u << 0);
+static constexpr uint32_t PVR_MEMALLOC_GPU_WRITEABLE  = (1u << 1);
+static constexpr uint32_t PVR_MEMALLOC_CPU_READABLE   = (1u << 4);
+static constexpr uint32_t PVR_MEMALLOC_CPU_WRITEABLE  = (1u << 5);
+static constexpr uint32_t PVR_MEMALLOC_GPU_UNCACHED   = (1u << 8);
+static constexpr uint32_t PVR_MEMALLOC_CPU_WRITE_COMBINE = (2u << 11);
+static constexpr uint32_t PVR_MEMALLOC_ZERO_ON_ALLOC  = (1u << 31);
+
+// Packed wire structures proven from libsrv_um.so disassembly
+#pragma pack(push, 1)
+
+struct PvrBridgeConnectIn {
+    uint32_t build_options; // +0x00
+    uint32_t ddk_build;     // +0x04
+    uint32_t ddk_version;   // +0x08
+    uint32_t flags;         // +0x0c
+};
+static_assert(sizeof(PvrBridgeConnectIn) == 16, "BridgeConnectIn == 16");
+
+struct PvrBridgeConnectOut {
+    uint64_t bvnc;             // +0x00
+    uint32_t error;            // +0x08
+    uint32_t capability_flags; // +0x0c
+    uint8_t  kernel_arch;      // +0x10
+};
+static_assert(sizeof(PvrBridgeConnectOut) == 17, "BridgeConnectOut == 17");
+
+struct PvrBridgeErrorOut {
+    uint32_t error;
+};
+static_assert(sizeof(PvrBridgeErrorOut) == 4, "ErrorOut == 4");
+
+struct PvrBridgeU32Out {
+    uint32_t error;
+    uint32_t value;
+};
+static_assert(sizeof(PvrBridgeU32Out) == 8, "U32Out == 8");
+
+struct PvrBridgeHandleIn {
+    uint64_t handle;
+};
+static_assert(sizeof(PvrBridgeHandleIn) == 8, "HandleIn == 8");
+
+struct PvrBridgeHeapCountIn {
+    uint32_t heap_config_index;
+};
+static_assert(sizeof(PvrBridgeHeapCountIn) == 4, "HeapCountIn == 4");
+
+struct PvrBridgeHeapDetailsIn {
+    uint64_t heap_name_ptr;     // +0x00 (x4)
+    uint32_t heap_config_index; // +0x08 (w1)
+    uint32_t heap_index;        // +0x0c (w2)
+    uint32_t heap_name_buf_sz;  // +0x10 (w3)
+};
+static_assert(sizeof(PvrBridgeHeapDetailsIn) == 20, "HeapDetailsIn == 20");
+
+struct PvrBridgeHeapDetailsOut {
+    uint64_t base_vaddr;        // +0x00
+    uint64_t size;              // +0x08
+    uint64_t reserved_size;     // +0x10
+    uint64_t heap_name_ptr;     // +0x18
+    uint32_t error;             // +0x20
+    uint32_t log2_page_size;    // +0x24
+    uint32_t log2_import_align; // +0x28
+    uint32_t reserved0;         // +0x2c
+    uint32_t reserved1;         // +0x30
+};
+static_assert(sizeof(PvrBridgeHeapDetailsOut) == 52, "HeapDetailsOut == 52");
+
+// BridgePhysmemNewRamBackedPMR (G=6, F=8, in=56, out=20)
+// Offsets verified from 0x081670..0x0816b8
+struct PvrBridgeNewRamBackedPmrIn {
+    uint64_t annotation_ptr;   // +0x00 (x6)
+    uint64_t size;             // +0x08 (x1)
+    uint64_t mapping_table_ptr;// +0x10 (x4)
+    uint64_t flags;            // +0x18 (x8)
+    uint32_t annotation_len;   // +0x20 (w7)
+    uint32_t log2_page_size;   // +0x24 (w5)
+    uint32_t phys_chunks;      // +0x28 (w2)
+    uint32_t virt_chunks;      // +0x2c (w3)
+    uint32_t pdump_flags;      // +0x30 (w10)
+    uint32_t pid;              // +0x34 (w9)
+};
+static_assert(sizeof(PvrBridgeNewRamBackedPmrIn) == 56, "NewRamBackedPmrIn == 56");
+
+struct PvrBridgeNewRamBackedPmrOut {
+    uint64_t pmr_handle;       // +0x00
+    uint64_t out_flags;        // +0x08 (or uid/handle)
+    uint32_t error;            // +0x10
+};
+static_assert(sizeof(PvrBridgeNewRamBackedPmrOut) == 20, "NewRamBackedPmrOut == 20");
+
+struct PvrBridgeExportDmaBufOut {
+    uint32_t error;
+    int32_t  fd;
+};
+static_assert(sizeof(PvrBridgeExportDmaBufOut) == 8, "ExportDmaBufOut == 8");
+
+struct PvrBridgeExportGemOut {
+    uint32_t error;
+    uint32_t gem_handle;
+};
+static_assert(sizeof(PvrBridgeExportGemOut) == 8, "ExportGemOut == 8");
+
+struct PvrBridgeDevmemCtxCreateIn {
+    uint8_t kernel_memory_ctx;
+};
+static_assert(sizeof(PvrBridgeDevmemCtxCreateIn) == 1, "DevmemCtxCreateIn == 1");
+
+struct PvrBridgeDevmemCtxCreateOut {
+    uint64_t devmem_server_ctx; // +0x00
+    uint64_t priv_data;         // +0x08
+    uint32_t error;             // +0x10
+    uint32_t reserved;          // +0x14
+};
+static_assert(sizeof(PvrBridgeDevmemCtxCreateOut) == 24, "DevmemCtxCreateOut == 24");
+
+#pragma pack(pop)

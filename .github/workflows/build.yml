@@ -50,8 +50,11 @@ jobs:
           path: |
             build/libvulkan.powervr_compat.so
             build/libvulkan_powervr_wrapper.so
+            build/libvulkan_dxt.so
             build/pvr_icd_test
+            build/dxt_drm_test
             manifests/powervr_wrapper_icd.aarch64.json
+            manifests/powervr_dxt_icd.aarch64.json
             manifests/VkLayer_powervr_compat.json
             dist/powervr-dxt-compat-driver.wcp
             dist/powervr-dxt-compat-adrenotools.zip
@@ -67,8 +70,11 @@ jobs:
               dist/powervr-dxt-compat-driver.wcp \
               build/libvulkan.powervr_compat.so \
               build/libvulkan_powervr_wrapper.so \
+              build/libvulkan_dxt.so \
               build/pvr_icd_test \
+              build/dxt_drm_test \
               manifests/powervr_wrapper_icd.aarch64.json \
+              manifests/powervr_dxt_icd.aarch64.json \
               manifests/VkLayer_powervr_compat.json \
               --clobber
           else
@@ -77,8 +83,11 @@ jobs:
               dist/powervr-dxt-compat-driver.wcp \
               build/libvulkan.powervr_compat.so \
               build/libvulkan_powervr_wrapper.so \
+              build/libvulkan_dxt.so \
               build/pvr_icd_test \
+              build/dxt_drm_test \
               manifests/powervr_wrapper_icd.aarch64.json \
+              manifests/powervr_dxt_icd.aarch64.json \
               manifests/VkLayer_powervr_compat.json \
               --title "Latest PowerVR DXT Compat Driver" \
               --notes "Automated build from main (${GITHUB_SHA::7}). Use powervr-dxt-compat-adrenotools.zip for GameNative Driver Manager."

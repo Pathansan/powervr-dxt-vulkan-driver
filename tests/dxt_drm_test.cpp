@@ -1,0 +1,225 @@
+#include "dxt_drm.h"
+#include "pvr_icd.h"
+
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#define CHECK(cond, msg)                                                     \
+    do {                                                                     \
+        if (!(cond)) {                                                       \
+            fprintf(stderr, "FAIL: %s (line %d)\n", msg, __LINE__);          \
+            return 1;                                                        \
+        }                                                                    \
+    } while (0)
+
+int main(int argc, char** argv) {
+    const char* icd_path = (argc > 1) ? argv[1] : "./libvulkan_dxt.so";
+
+    printf("=== Layer 1: Direct /dev/dri/renderD128 Kernel UAPI Test (Zero Vendor Blobs) ===\n");
+    dxt::DxtDevice drm;
+    CHECK(drm.open_and_connect("/dev/dri/renderD128"), "open_and_connect(/dev/dri/renderD128)");
+    const auto& hi = drm.info();
+    printf("PASS: DRM driver='%s' v%d.%d.%d (%s)\n",
+           hi.drm_driver_name.c_str(), hi.drm_major, hi.drm_minor, hi.drm_patch, hi.drm_driver_desc.c_str());
+    printf("PASS: pvrsrvkm BridgeConnect BVNC=%u.%u.%u.%u (0x%016llx) arch=%u caps=0x%x\n",
+           hi.bvnc_b, hi.bvnc_v, hi.bvnc_n, hi.bvnc_c,
+           static_cast<unsigned long long>(hi.bvnc), hi.kernel_arch, hi.capability_flags);
+    printf("PASS: Clocks cur=%u Hz max=%u Hz usc_timer=%u Hz SLC=%u bytes status=%u\n",
+           hi.dev_clock_hz, hi.max_clock_hz, hi.usc_timer_hz, hi.slc_size_bytes, hi.device_status);
+    printf("PASS: Discovered %zu GPU virtual memory heaps:\n", hi.heaps.size());
+    for (const auto& h : hi.heaps) {
+        printf("  Heap[%2u] %-28s base=0x%010llx size=0x%010llx page=1<<%u\n",
+               h.index, h.name.c_str(),
+               static_cast<unsigned long long>(h.base_vaddr),
+               static_cast<unsigned long long>(h.size),
+               h.log2_page_size);
+    }
+
+    uint64_t devmem_ctx = 0;
+    CHECK(drm.create_devmem_ctx(&devmem_ctx) && devmem_ctx != 0, "BridgeDevmemIntCtxCreate");
+    printf("PASS: Created GPU MMU DevMem context=0x%llx\n", static_cast<unsigned long long>(devmem_ctx));
+
+    dxt::DxtBo bo{};
+    uint64_t bo_flags = PVR_MEMALLOC_GPU_READABLE | PVR_MEMALLOC_GPU_WRITEABLE |
+                        PVR_MEMALLOC_CPU_READABLE | PVR_MEMALLOC_CPU_WRITEABLE |
+                        PVR_MEMALLOC_CPU_WRITE_COMBINE | PVR_MEMALLOC_ZERO_ON_ALLOC;
+    CHECK(drm.alloc_bo(65536, bo_flags, "dxt_probe_bo", &bo), "BridgePhysmemNewRamBackedPMR + DMA-BUF/GEM export");
+    printf("PASS: Allocated 64 KiB PMR=0x%llx dmabuf_fd=%d gem_handle=%u\n",
+           static_cast<unsigned long long>(bo.pmr_handle), bo.dmabuf_fd, bo.gem_handle);
+    CHECK(bo.dmabuf_fd >= 0, "DMA-BUF FD exported");
+    CHECK(drm.map_bo(&bo, nullptr), "mmap(DMA-BUF FD)");
+    auto* words = reinterpret_cast<uint32_t*>(bo.cpu_ptr);
+    words[0] = 0xDEADBEEFU;
+    words[1] = 0xCAFEBABEU;
+    CHECK(words[0] == 0xDEADBEEFU && words[1] == 0xCAFEBABEU, "CPU write/readback on PMR DMA-BUF");
+    printf("PASS: PMR DMA-BUF mmap write/readback verified (0x%08x, 0x%08x)\n", words[0], words[1]);
+    drm.free_bo(&bo);
+    drm.destroy_devmem_ctx(devmem_ctx);
+    drm.close_device();
+
+    printf("\n=== Layer 2: Standalone Turnip-DXT Vulkan ICD (%s) ===\n", icd_path);
+    void* lib = dlopen(icd_path, RTLD_NOW | RTLD_LOCAL);
+    CHECK(lib != nullptr, "dlopen(libvulkan_dxt.so)");
+    auto neg = reinterpret_cast<VkResult (*)(uint32_t*)>(dlsym(lib, "vk_icdNegotiateLoaderICDInterfaceVersion"));
+    auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(lib, "vk_icdGetInstanceProcAddr"));
+    CHECK(neg != nullptr && gipa != nullptr, "ICD entry points exported");
+
+    uint32_t ver = 5;
+    CHECK(neg(&ver) == VK_SUCCESS, "ICD negotiate");
+    auto pCreateInst = reinterpret_cast<PFN_vkCreateInstance>(gipa(VK_NULL_HANDLE, "vkCreateInstance"));
+    VkInstanceCreateInfo ici{};
+    ici.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    VkInstance inst = VK_NULL_HANDLE;
+    CHECK(pCreateInst(&ici, nullptr, &inst) == VK_SUCCESS, "vkCreateInstance");
+
+    auto pEnumPhys = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(gipa(inst, "vkEnumeratePhysicalDevices"));
+    auto pGetProps = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(gipa(inst, "vkGetPhysicalDeviceProperties"));
+    auto pCreateDev = reinterpret_cast<PFN_vkCreateDevice>(gipa(inst, "vkCreateDevice"));
+    auto pGetDevProc = reinterpret_cast<PFN_vkGetDeviceProcAddr>(gipa(inst, "vkGetDeviceProcAddr"));
+    auto pDestroyInst = reinterpret_cast<PFN_vkDestroyInstance>(gipa(inst, "vkDestroyInstance"));
+
+    uint32_t pcount = 1;
+    VkPhysicalDevice phys = VK_NULL_HANDLE;
+    CHECK(pEnumPhys(inst, &pcount, &phys) == VK_SUCCESS && pcount == 1, "vkEnumeratePhysicalDevices");
+    VkPhysicalDeviceProperties props{};
+    pGetProps(phys, &props);
+    printf("PASS: Turnip-DXT PhysicalDevice='%s' vendor=0x%x device=0x%x\n",
+           props.deviceName, props.vendorID, props.deviceID);
+
+    VkDeviceCreateInfo dci{};
+    dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    VkDevice dev = VK_NULL_HANDLE;
+    CHECK(pCreateDev(phys, &dci, nullptr, &dev) == VK_SUCCESS, "vkCreateDevice");
+
+    auto pAlloc = reinterpret_cast<PFN_vkAllocateMemory>(pGetDevProc(dev, "vkAllocateMemory"));
+    auto pFree = reinterpret_cast<PFN_vkFreeMemory>(pGetDevProc(dev, "vkFreeMemory"));
+    auto pMap2 = reinterpret_cast<VkResult (*)(VkDevice, const PvrVkMemoryMapInfoKHR*, void**)>(pGetDevProc(dev, "vkMapMemory2KHR"));
+    auto pUnmap2 = reinterpret_cast<VkResult (*)(VkDevice, const PvrVkMemoryUnmapInfoKHR*)>(pGetDevProc(dev, "vkUnmapMemory2KHR"));
+    auto pGetFd = reinterpret_cast<PFN_vkGetMemoryFdKHR>(pGetDevProc(dev, "vkGetMemoryFdKHR"));
+    auto pCreateBuf = reinterpret_cast<PFN_vkCreateBuffer>(pGetDevProc(dev, "vkCreateBuffer"));
+    auto pDestroyBuf = reinterpret_cast<PFN_vkDestroyBuffer>(pGetDevProc(dev, "vkDestroyBuffer"));
+    auto pBindBuf = reinterpret_cast<PFN_vkBindBufferMemory>(pGetDevProc(dev, "vkBindBufferMemory"));
+    auto pCreatePool = reinterpret_cast<PFN_vkCreateCommandPool>(pGetDevProc(dev, "vkCreateCommandPool"));
+    auto pDestroyPool = reinterpret_cast<PFN_vkDestroyCommandPool>(pGetDevProc(dev, "vkDestroyCommandPool"));
+    auto pAllocCmd = reinterpret_cast<PFN_vkAllocateCommandBuffers>(pGetDevProc(dev, "vkAllocateCommandBuffers"));
+    auto pBeginCmd = reinterpret_cast<PFN_vkBeginCommandBuffer>(pGetDevProc(dev, "vkBeginCommandBuffer"));
+    auto pEndCmd = reinterpret_cast<PFN_vkEndCommandBuffer>(pGetDevProc(dev, "vkEndCommandBuffer"));
+    auto pFill = reinterpret_cast<PFN_vkCmdFillBuffer>(pGetDevProc(dev, "vkCmdFillBuffer"));
+    auto pCopy = reinterpret_cast<PFN_vkCmdCopyBuffer>(pGetDevProc(dev, "vkCmdCopyBuffer"));
+    auto pGetQueue = reinterpret_cast<PFN_vkGetDeviceQueue>(pGetDevProc(dev, "vkGetDeviceQueue"));
+    auto pSubmit = reinterpret_cast<PFN_vkQueueSubmit>(pGetDevProc(dev, "vkQueueSubmit"));
+    auto pCreateFence = reinterpret_cast<PFN_vkCreateFence>(pGetDevProc(dev, "vkCreateFence"));
+    auto pDestroyFence = reinterpret_cast<PFN_vkDestroyFence>(pGetDevProc(dev, "vkDestroyFence"));
+    auto pGetFenceSt = reinterpret_cast<PFN_vkGetFenceStatus>(pGetDevProc(dev, "vkGetFenceStatus"));
+    auto pDestroyDev = reinterpret_cast<PFN_vkDestroyDevice>(pGetDevProc(dev, "vkDestroyDevice"));
+
+    VkMemoryAllocateInfo mai{};
+    mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    mai.allocationSize = 4096;
+    mai.memoryTypeIndex = 1;
+    VkDeviceMemory mem_a = VK_NULL_HANDLE, mem_b = VK_NULL_HANDLE;
+    CHECK(pAlloc(dev, &mai, nullptr, &mem_a) == VK_SUCCESS, "vkAllocateMemory(A)");
+    CHECK(pAlloc(dev, &mai, nullptr, &mem_b) == VK_SUCCESS, "vkAllocateMemory(B)");
+
+    // Test native VK_EXT_map_memory_placed on real PMR DMA-BUF
+    void* va_slot = mmap(nullptr, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(va_slot != MAP_FAILED, "reserve VA slot");
+    PvrVkMemoryMapPlacedInfoEXT pl{};
+    pl.sType = VK_STRUCTURE_TYPE_MEMORY_MAP_PLACED_INFO_EXT;
+    pl.pPlacedAddress = va_slot;
+    PvrVkMemoryMapInfoKHR mi{};
+    mi.sType = VK_STRUCTURE_TYPE_MEMORY_MAP_INFO_KHR;
+    mi.pNext = &pl;
+    mi.flags = VK_MEMORY_MAP_PLACED_BIT_EXT;
+    mi.memory = mem_a;
+    mi.size = 4096;
+    void* mapped = nullptr;
+    CHECK(pMap2(dev, &mi, &mapped) == VK_SUCCESS && mapped == va_slot, "VK_EXT_map_memory_placed via PMR DMA-BUF");
+    PvrVkMemoryUnmapInfoKHR ui{};
+    ui.sType = VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR;
+    ui.flags = VK_MEMORY_UNMAP_RESERVE_BIT_EXT;
+    ui.memory = mem_a;
+    CHECK(pUnmap2(dev, &ui) == VK_SUCCESS, "vkUnmapMemory2KHR(RESERVE)");
+    munmap(va_slot, 4096);
+
+    // Test vkGetMemoryFdKHR
+    VkMemoryGetFdInfoKHR fdi{};
+    fdi.sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR;
+    fdi.memory = mem_a;
+    fdi.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    int exp_fd = -1;
+    CHECK(pGetFd(dev, &fdi, &exp_fd) == VK_SUCCESS && exp_fd >= 0, "vkGetMemoryFdKHR");
+    close(exp_fd);
+    printf("PASS: Native VK_EXT_map_memory_placed + vkGetMemoryFdKHR verified on PMR DMA-BUF\n");
+
+    // Test buffer fill + copy + fence submit
+    VkBufferCreateInfo bci{};
+    bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bci.size = 4096;
+    bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    VkBuffer buf_a = VK_NULL_HANDLE, buf_b = VK_NULL_HANDLE;
+    CHECK(pCreateBuf(dev, &bci, nullptr, &buf_a) == VK_SUCCESS, "vkCreateBuffer(A)");
+    CHECK(pCreateBuf(dev, &bci, nullptr, &buf_b) == VK_SUCCESS, "vkCreateBuffer(B)");
+    CHECK(pBindBuf(dev, buf_a, mem_a, 0) == VK_SUCCESS, "vkBindBufferMemory(A)");
+    CHECK(pBindBuf(dev, buf_b, mem_b, 0) == VK_SUCCESS, "vkBindBufferMemory(B)");
+
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandPoolCreateInfo pci{};
+    pci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    CHECK(pCreatePool(dev, &pci, nullptr, &pool) == VK_SUCCESS, "vkCreateCommandPool");
+    VkCommandBuffer cb = VK_NULL_HANDLE;
+    VkCommandBufferAllocateInfo cbai{};
+    cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    cbai.commandPool = pool;
+    cbai.commandBufferCount = 1;
+    CHECK(pAllocCmd(dev, &cbai, &cb) == VK_SUCCESS, "vkAllocateCommandBuffers");
+
+    VkCommandBufferBeginInfo bi{};
+    bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    CHECK(pBeginCmd(cb, &bi) == VK_SUCCESS, "vkBeginCommandBuffer");
+    pFill(cb, buf_a, 0, 256, 0x11223344U);
+    VkBufferCopy region{0, 0, 256};
+    pCopy(cb, buf_a, buf_b, 1, &region);
+    CHECK(pEndCmd(cb) == VK_SUCCESS, "vkEndCommandBuffer");
+
+    VkQueue q = VK_NULL_HANDLE;
+    pGetQueue(dev, 0, 0, &q);
+    VkFence fence = VK_NULL_HANDLE;
+    VkFenceCreateInfo fci{};
+    fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    CHECK(pCreateFence(dev, &fci, nullptr, &fence) == VK_SUCCESS, "vkCreateFence");
+
+    VkSubmitInfo si{};
+    si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    si.commandBufferCount = 1;
+    si.pCommandBuffers = &cb;
+    CHECK(pSubmit(q, 1, &si, fence) == VK_SUCCESS, "vkQueueSubmit");
+    CHECK(pGetFenceSt(dev, fence) == VK_SUCCESS, "vkGetFenceStatus == VK_SUCCESS");
+
+    auto pMap = reinterpret_cast<PFN_vkMapMemory>(pGetDevProc(dev, "vkMapMemory"));
+    auto pUnmap = reinterpret_cast<PFN_vkUnmapMemory>(pGetDevProc(dev, "vkUnmapMemory"));
+    void* out_ptr = nullptr;
+    CHECK(pMap(dev, mem_b, 0, 256, 0, &out_ptr) == VK_SUCCESS, "vkMapMemory(B)");
+    uint32_t v0 = reinterpret_cast<uint32_t*>(out_ptr)[0];
+    uint32_t v63 = reinterpret_cast<uint32_t*>(out_ptr)[63];
+    pUnmap(dev, mem_b);
+    CHECK(v0 == 0x11223344U && v63 == 0x11223344U, "Fill + Copy readback verified");
+    printf("PASS: vkCmdFillBuffer + vkCmdCopyBuffer readback verified (0x%08x)\n", v0);
+
+    pDestroyFence(dev, fence, nullptr);
+    pDestroyPool(dev, pool, nullptr);
+    pDestroyBuf(dev, buf_a, nullptr);
+    pDestroyBuf(dev, buf_b, nullptr);
+    pFree(dev, mem_a, nullptr);
+    pFree(dev, mem_b, nullptr);
+    pDestroyDev(dev, nullptr);
+    pDestroyInst(inst, nullptr);
+    dlclose(lib);
+
+    printf("\nALL TURNIP-DXT TESTS PASSED\n");
+    return 0;
+}

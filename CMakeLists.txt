@@ -66,3 +66,41 @@ target_include_directories(pvr_icd_test PRIVATE
 target_link_libraries(pvr_icd_test PRIVATE
     dl
 )
+
+# Standalone Turnip-style open-source Vulkan ICD talking directly to /dev/dri/renderD128
+add_library(vulkan_dxt SHARED
+    src/dxt/dxt_drm.cpp
+    src/dxt/dxt_icd.cpp
+)
+
+target_include_directories(vulkan_dxt PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/dxt
+)
+
+target_compile_options(vulkan_dxt PRIVATE
+    -Wall -Wextra -Wno-unused-parameter -fvisibility=hidden
+)
+
+target_link_libraries(vulkan_dxt PRIVATE
+    log
+)
+
+set_target_properties(vulkan_dxt PROPERTIES
+    OUTPUT_NAME "vulkan_dxt"
+    LINK_FLAGS "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/dxt/dxt.map"
+)
+
+add_executable(dxt_drm_test
+    src/dxt/dxt_drm.cpp
+    tests/dxt_drm_test.cpp
+)
+
+target_include_directories(dxt_drm_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/dxt
+)
+
+target_link_libraries(dxt_drm_test PRIVATE
+    dl
+)
