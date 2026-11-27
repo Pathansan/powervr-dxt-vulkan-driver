@@ -451,13 +451,17 @@ bool DxtDevice::kick_cdm(uint64_t compute_ctx, uint64_t cdm_ctrl_stream_gpu_va,
     uint64_t update_pmrs[1] = {sync_block_handle};
     uint32_t update_offsets[1] = {sync_offset};
     uint32_t update_values[1] = {sync_value};
-    const char timeline_name[] = "dxt_cdm";
+    uint8_t work_est[64]{};
+    uint8_t sync_notify[64]{};
+    char timeline_name[32] = "dxt_cdm";
 
     PvrBridgeKickCdmIn in{};
     in.compute_ctx = compute_ctx;
+    in.work_est_cmd_ptr = reinterpret_cast<uint64_t>(work_est);
     in.cdm_cmd_ptr = reinterpret_cast<uint64_t>(&cmd);
     in.cdm_cmd_size = sizeof(cmd);
     in.timeline_name_ptr = reinterpret_cast<uint64_t>(timeline_name);
+    in.sync_pmr_ptr = reinterpret_cast<uint64_t>(sync_notify);
     in.check_fence = -1;
     in.update_fence = -1;
     if (sync_block_handle != 0) {
