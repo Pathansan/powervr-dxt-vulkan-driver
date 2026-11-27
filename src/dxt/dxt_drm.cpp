@@ -446,6 +446,7 @@ bool DxtDevice::kick_cdm(uint64_t compute_ctx, uint64_t cdm_ctrl_stream_gpu_va,
 
     PvrRgxCmdCompute cmd{};
     cmd.cdm_ctrl_stream_base = cdm_ctrl_stream_gpu_va;
+    cmd.cdm_context_state_base = cdm_ctrl_stream_gpu_va + 0x1000ULL;
 
     uint64_t update_pmrs[1] = {sync_block_handle};
     uint32_t update_offsets[1] = {sync_offset};

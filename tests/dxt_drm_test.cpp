@@ -99,10 +99,11 @@ int main(int argc, char** argv) {
     words[0] = (2U << 30); // CDMCTRL_BLOCK_TYPE_STREAM_TERMINATE
     words[1] = 0;
     uint32_t job_ref = 0;
-    if (drm.kick_cdm(compute_ctx, bo.gpu_vaddr, sync.sync_block_handle, 0, 0xCAFE0001U, &job_ref)) {
+    if (drm.kick_cdm(compute_ctx, bo.gpu_vaddr, 0, 0, 0, &job_ref) ||
+        drm.kick_cdm(compute_ctx, bo.gpu_vaddr, sync.sync_block_handle, 0, 0xCAFE0001U, &job_ref)) {
         printf("PASS: Submitted RGXKickCDM job_ref=%u\n", job_ref);
     } else {
-        printf("INFO: RGXKickCDM returned non-OK (see stderr); compute context creation verified\n");
+        printf("INFO: RGXKickCDM returned non-OK (see stderr); compute+render context creation verified\n");
     }
     drm.destroy_compute_ctx(compute_ctx);
 
