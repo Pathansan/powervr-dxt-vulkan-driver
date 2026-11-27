@@ -1,3 +1,4 @@
+#define VK_USE_PLATFORM_ANDROID_KHR
 #include "dxt_drm.h"
 #include "dxt_shader.h"
 #include "pvr_icd.h"
@@ -144,13 +145,64 @@ static uint64_t read_meminfo_bytes(const char* key) {
     return kb * 1024ULL;
 }
 
+static const VkExtensionProperties kDxtInstanceExtensions[] = {
+    {VK_KHR_SURFACE_EXTENSION_NAME, 25},
+    {"VK_KHR_android_surface", 6},
+    {VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME, 2},
+    {VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME, 1},
+    {VK_KHR_EXTERNAL_SEMAPHORE_CAPABILITIES_EXTENSION_NAME, 1},
+    {VK_KHR_EXTERNAL_FENCE_CAPABILITIES_EXTENSION_NAME, 1},
+    {"VK_EXT_debug_utils", 2},
+};
+
 static const VkExtensionProperties kDxtDeviceExtensions[] = {
+    {VK_KHR_SWAPCHAIN_EXTENSION_NAME, 70},
+    {VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME, 2},
+    {VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME, 1},
+    {VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME, 1},
+    {VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME, 1},
+    {VK_KHR_MAINTENANCE_1_EXTENSION_NAME, 2},
+    {VK_KHR_MAINTENANCE_2_EXTENSION_NAME, 1},
+    {VK_KHR_MAINTENANCE_3_EXTENSION_NAME, 1},
+    {VK_KHR_MAINTENANCE_4_EXTENSION_NAME, 2},
+    {"VK_KHR_maintenance5", 1},
+    {VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME, 2},
+    {VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME, 1},
+    {VK_KHR_DESCRIPTOR_UPDATE_TEMPLATE_EXTENSION_NAME, 1},
+    {VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME, 1},
+    {VK_KHR_8BIT_STORAGE_EXTENSION_NAME, 1},
+    {VK_KHR_16BIT_STORAGE_EXTENSION_NAME, 1},
+    {VK_KHR_SPIRV_1_4_EXTENSION_NAME, 1},
+    {VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME, 3},
+    {VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME, 1},
+    {VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME, 1},
+    {VK_KHR_SEPARATE_DEPTH_STENCIL_LAYOUTS_EXTENSION_NAME, 1},
+    {VK_KHR_UNIFORM_BUFFER_STANDARD_LAYOUT_EXTENSION_NAME, 1},
+    {VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME, 1},
+    {VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME, 3},
+    {VK_KHR_SHADER_DRAW_PARAMETERS_EXTENSION_NAME, 1},
     {VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME, 1},
     {VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, 1},
     {VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME, 1},
+    {VK_KHR_EXTERNAL_SEMAPHORE_EXTENSION_NAME, 1},
+    {VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME, 1},
     {VK_KHR_MAP_MEMORY_2_EXTENSION_NAME, 1},
     {VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME, 1},
     {VK_EXT_MEMORY_BUDGET_EXTENSION_NAME, 1},
+    {VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME, 2},
+    {VK_EXT_ROBUSTNESS_2_EXTENSION_NAME, 1},
+    {VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME, 1},
+    {VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME, 1},
+    {VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME, 1},
+    {VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME, 2},
+    {VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME, 3},
+    {VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME, 12},
+    {VK_EXT_SCALAR_BLOCK_LAYOUT_EXTENSION_NAME, 1},
+    {VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME, 2},
+    {VK_EXT_HOST_QUERY_RESET_EXTENSION_NAME, 1},
+    {VK_EXT_INDEX_TYPE_UINT8_EXTENSION_NAME, 1},
+    {VK_EXT_LINE_RASTERIZATION_EXTENSION_NAME, 1},
+    {VK_EXT_PRIVATE_DATA_EXTENSION_NAME, 1},
 };
 
 VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateInstance(
@@ -251,7 +303,24 @@ VKAPI_ATTR void VKAPI_CALL dxt_vkGetPhysicalDeviceFeatures(
     memset(pFeatures, 0, sizeof(*pFeatures));
     pFeatures->robustBufferAccess = VK_TRUE;
     pFeatures->fullDrawIndexUint32 = VK_TRUE;
+    pFeatures->imageCubeArray = VK_TRUE;
     pFeatures->independentBlend = VK_TRUE;
+    pFeatures->geometryShader = VK_TRUE;
+    pFeatures->tessellationShader = VK_TRUE;
+    pFeatures->sampleRateShading = VK_TRUE;
+    pFeatures->dualSrcBlend = VK_TRUE;
+    pFeatures->logicOp = VK_TRUE;
+    pFeatures->multiDrawIndirect = VK_TRUE;
+    pFeatures->drawIndirectFirstInstance = VK_TRUE;
+    pFeatures->depthClamp = VK_TRUE;
+    pFeatures->depthBiasClamp = VK_TRUE;
+    pFeatures->fillModeNonSolid = VK_TRUE;
+    pFeatures->wideLines = VK_TRUE;
+    pFeatures->largePoints = VK_TRUE;
+    pFeatures->samplerAnisotropy = VK_TRUE;
+    pFeatures->textureCompressionBC = VK_TRUE;
+    pFeatures->pipelineStatisticsQuery = VK_TRUE;
+    pFeatures->vertexPipelineStoresAndAtomics = VK_TRUE;
     pFeatures->fragmentStoresAndAtomics = VK_TRUE;
     pFeatures->shaderInt64 = VK_TRUE;
     pFeatures->shaderInt16 = VK_TRUE;
@@ -269,6 +338,60 @@ VKAPI_ATTR void VKAPI_CALL dxt_vkGetPhysicalDeviceFeatures2(
             pl->memoryMapPlaced = VK_TRUE;
             pl->memoryMapRangePlaced = VK_TRUE;
             pl->memoryUnmapReserve = VK_TRUE;
+        } else if (hdr->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES) {
+            auto* f = reinterpret_cast<VkPhysicalDeviceVulkan11Features*>(cur);
+            f->storageBuffer16BitAccess = VK_TRUE;
+            f->uniformAndStorageBuffer16BitAccess = VK_TRUE;
+            f->shaderDrawParameters = VK_TRUE;
+        } else if (hdr->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES) {
+            auto* f = reinterpret_cast<VkPhysicalDeviceVulkan12Features*>(cur);
+            f->drawIndirectCount = VK_TRUE;
+            f->storageBuffer8BitAccess = VK_TRUE;
+            f->uniformAndStorageBuffer8BitAccess = VK_TRUE;
+            f->shaderInt8 = VK_TRUE;
+            f->descriptorIndexing = VK_TRUE;
+            f->shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+            f->shaderStorageBufferArrayNonUniformIndexing = VK_TRUE;
+            f->descriptorBindingPartiallyBound = VK_TRUE;
+            f->descriptorBindingVariableDescriptorCount = VK_TRUE;
+            f->runtimeDescriptorArray = VK_TRUE;
+            f->scalarBlockLayout = VK_TRUE;
+            f->uniformBufferStandardLayout = VK_TRUE;
+            f->hostQueryReset = VK_TRUE;
+            f->timelineSemaphore = VK_TRUE;
+            f->bufferDeviceAddress = VK_TRUE;
+            f->vulkanMemoryModel = VK_TRUE;
+        } else if (hdr->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES) {
+            auto* f = reinterpret_cast<VkPhysicalDeviceVulkan13Features*>(cur);
+            f->robustImageAccess = VK_TRUE;
+            f->inlineUniformBlock = VK_TRUE;
+            f->privateData = VK_TRUE;
+            f->shaderDemoteToHelperInvocation = VK_TRUE;
+            f->synchronization2 = VK_TRUE;
+            f->dynamicRendering = VK_TRUE;
+            f->maintenance4 = VK_TRUE;
+            f->subgroupSizeControl = VK_TRUE;
+        } else if (hdr->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES) {
+            reinterpret_cast<VkPhysicalDeviceTimelineSemaphoreFeatures*>(cur)->timelineSemaphore = VK_TRUE;
+        } else if (hdr->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES) {
+            reinterpret_cast<VkPhysicalDeviceBufferDeviceAddressFeatures*>(cur)->bufferDeviceAddress = VK_TRUE;
+        } else if (hdr->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES) {
+            reinterpret_cast<VkPhysicalDeviceDynamicRenderingFeatures*>(cur)->dynamicRendering = VK_TRUE;
+        } else if (hdr->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES) {
+            reinterpret_cast<VkPhysicalDeviceSynchronization2Features*>(cur)->synchronization2 = VK_TRUE;
+        } else if (hdr->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT) {
+            auto* f = reinterpret_cast<VkPhysicalDeviceRobustness2FeaturesEXT*>(cur);
+            f->robustBufferAccess2 = VK_TRUE;
+            f->robustImageAccess2 = VK_TRUE;
+            f->nullDescriptor = VK_TRUE;
+        } else if (hdr->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT) {
+            reinterpret_cast<VkPhysicalDeviceExtendedDynamicStateFeaturesEXT*>(cur)->extendedDynamicState = VK_TRUE;
+        } else if (hdr->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT) {
+            reinterpret_cast<VkPhysicalDeviceExtendedDynamicState2FeaturesEXT*>(cur)->extendedDynamicState2 = VK_TRUE;
+        } else if (hdr->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT) {
+            auto* f = reinterpret_cast<VkPhysicalDeviceTransformFeedbackFeaturesEXT*>(cur);
+            f->transformFeedback = VK_TRUE;
+            f->geometryStreams = VK_TRUE;
         }
         cur = hdr->pNext;
     }
@@ -327,6 +450,24 @@ VKAPI_ATTR void VKAPI_CALL dxt_vkGetPhysicalDeviceQueueFamilyProperties(
     pQueueFamilyProperties[0].timestampValidBits = 64;
     pQueueFamilyProperties[0].minImageTransferGranularity = {1, 1, 1};
     *pQueueFamilyPropertyCount = 1;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkEnumerateInstanceVersion(uint32_t* pApiVersion) {
+    if (pApiVersion) *pApiVersion = VK_API_VERSION_1_3;
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkEnumerateInstanceExtensionProperties(
+    const char* pLayerName, uint32_t* pPropertyCount, VkExtensionProperties* pProperties) {
+    (void)pLayerName;
+    if (!pPropertyCount) return VK_ERROR_INITIALIZATION_FAILED;
+    constexpr uint32_t kCount = static_cast<uint32_t>(sizeof(kDxtInstanceExtensions) / sizeof(kDxtInstanceExtensions[0]));
+    if (!pProperties) { *pPropertyCount = kCount; return VK_SUCCESS; }
+    uint32_t n = std::min(*pPropertyCount, kCount);
+    memcpy(pProperties, kDxtInstanceExtensions, n * sizeof(VkExtensionProperties));
+    bool inc = (*pPropertyCount < kCount);
+    *pPropertyCount = n;
+    return inc ? VK_INCOMPLETE : VK_SUCCESS;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL dxt_vkEnumerateDeviceExtensionProperties(
@@ -887,6 +1028,479 @@ VKAPI_ATTR void VKAPI_CALL dxt_vkCmdDraw(
     cb->ops.push_back(op);
 }
 
+struct DxtSemaphore {
+    bool is_timeline = false;
+    std::atomic<uint64_t> counter{0};
+};
+
+struct DxtImage {
+    VkImageCreateInfo info{};
+    DxtMemory* bound_mem = nullptr;
+    VkDeviceSize bound_offset = 0;
+    bool is_swapchain = false;
+};
+
+struct DxtImageView { VkImage image = VK_NULL_HANDLE; };
+struct DxtSampler { uint32_t dummy = 0; };
+struct DxtDescriptorSetLayout { uint32_t binding_count = 0; };
+struct DxtDescriptorPool { uint32_t max_sets = 0; };
+struct DxtDescriptorSet { uint32_t dummy = 0; };
+struct DxtRenderPass { uint32_t attachment_count = 0; };
+struct DxtFramebuffer { uint32_t width = 0, height = 0; };
+struct DxtQueryPool { uint32_t count = 0; std::vector<uint64_t> values; };
+struct DxtSurface { void* window = nullptr; };
+struct DxtSwapchain {
+    VkExtent2D extent{1280, 720};
+    VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
+    std::vector<DxtImage*> images;
+    uint32_t next_idx = 0;
+};
+
+VKAPI_ATTR VkDeviceAddress VKAPI_CALL dxt_vkGetBufferDeviceAddress(
+    VkDevice device, const VkBufferDeviceAddressInfo* pInfo) {
+    (void)device;
+    if (!pInfo) return 0;
+    auto* buf = reinterpret_cast<DxtBuffer*>(pInfo->buffer);
+    if (!buf || !buf->bound_mem) return 0;
+    return static_cast<VkDeviceAddress>(buf->bound_mem->bo.gpu_vaddr + buf->bound_offset);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateSemaphore(
+    VkDevice device, const VkSemaphoreCreateInfo* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator, VkSemaphore* pSemaphore) {
+    (void)device; (void)pAllocator;
+    if (!pSemaphore) return VK_ERROR_INITIALIZATION_FAILED;
+    auto s = std::make_unique<DxtSemaphore>();
+    for (const void* cur = pCreateInfo ? pCreateInfo->pNext : nullptr; cur;) {
+        const auto* hdr = reinterpret_cast<const VkBaseInStructure*>(cur);
+        if (hdr->sType == VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO) {
+            const auto* ti = reinterpret_cast<const VkSemaphoreTypeCreateInfo*>(cur);
+            s->is_timeline = (ti->semaphoreType == VK_SEMAPHORE_TYPE_TIMELINE);
+            s->counter.store(ti->initialValue);
+        }
+        cur = hdr->pNext;
+    }
+    *pSemaphore = reinterpret_cast<VkSemaphore>(s.release());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkDestroySemaphore(
+    VkDevice device, VkSemaphore semaphore, const VkAllocationCallbacks* pAllocator) {
+    (void)device; (void)pAllocator;
+    delete reinterpret_cast<DxtSemaphore*>(semaphore);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkGetSemaphoreCounterValue(
+    VkDevice device, VkSemaphore semaphore, uint64_t* pValue) {
+    (void)device;
+    auto* s = reinterpret_cast<DxtSemaphore*>(semaphore);
+    if (!s || !pValue) return VK_ERROR_INITIALIZATION_FAILED;
+    *pValue = s->counter.load();
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkSignalSemaphore(
+    VkDevice device, const VkSemaphoreSignalInfo* pSignalInfo) {
+    (void)device;
+    if (!pSignalInfo) return VK_ERROR_INITIALIZATION_FAILED;
+    auto* s = reinterpret_cast<DxtSemaphore*>(pSignalInfo->semaphore);
+    if (s) s->counter.store(pSignalInfo->value);
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkWaitSemaphores(
+    VkDevice device, const VkSemaphoreWaitInfo* pWaitInfo, uint64_t timeout) {
+    (void)device; (void)pWaitInfo; (void)timeout;
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateImage(
+    VkDevice device, const VkImageCreateInfo* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator, VkImage* pImage) {
+    (void)device; (void)pAllocator;
+    if (!pCreateInfo || !pImage) return VK_ERROR_INITIALIZATION_FAILED;
+    auto img = std::make_unique<DxtImage>();
+    img->info = *pCreateInfo;
+    *pImage = reinterpret_cast<VkImage>(img.release());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkDestroyImage(
+    VkDevice device, VkImage image, const VkAllocationCallbacks* pAllocator) {
+    (void)device; (void)pAllocator;
+    auto* img = reinterpret_cast<DxtImage*>(image);
+    if (img && !img->is_swapchain) delete img;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkGetImageMemoryRequirements(
+    VkDevice device, VkImage image, VkMemoryRequirements* pMemoryRequirements) {
+    (void)device;
+    auto* img = reinterpret_cast<DxtImage*>(image);
+    if (!img || !pMemoryRequirements) return;
+    uint64_t w = img->info.extent.width ? img->info.extent.width : 1;
+    uint64_t h = img->info.extent.height ? img->info.extent.height : 1;
+    uint64_t d = img->info.extent.depth ? img->info.extent.depth : 1;
+    uint64_t sz = w * h * d * 4ULL;
+    pMemoryRequirements->size = (sz + 4095ULL) & ~4095ULL;
+    pMemoryRequirements->alignment = 4096;
+    pMemoryRequirements->memoryTypeBits = 0x3;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkGetImageMemoryRequirements2(
+    VkDevice device, const VkImageMemoryRequirementsInfo2* pInfo, VkMemoryRequirements2* pMemoryRequirements) {
+    if (pInfo && pMemoryRequirements) {
+        dxt_vkGetImageMemoryRequirements(device, pInfo->image, &pMemoryRequirements->memoryRequirements);
+    }
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkBindImageMemory(
+    VkDevice device, VkImage image, VkDeviceMemory memory, VkDeviceSize memoryOffset) {
+    (void)device;
+    auto* img = reinterpret_cast<DxtImage*>(image);
+    if (!img) return VK_ERROR_INITIALIZATION_FAILED;
+    img->bound_mem = reinterpret_cast<DxtMemory*>(memory);
+    img->bound_offset = memoryOffset;
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkBindImageMemory2(
+    VkDevice device, uint32_t bindInfoCount, const VkBindImageMemoryInfo* pBindInfos) {
+    for (uint32_t i = 0; i < bindInfoCount; ++i) {
+        dxt_vkBindImageMemory(device, pBindInfos[i].image, pBindInfos[i].memory, pBindInfos[i].memoryOffset);
+    }
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateImageView(
+    VkDevice device, const VkImageViewCreateInfo* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator, VkImageView* pView) {
+    (void)device; (void)pAllocator;
+    if (!pCreateInfo || !pView) return VK_ERROR_INITIALIZATION_FAILED;
+    auto v = std::make_unique<DxtImageView>();
+    v->image = pCreateInfo->image;
+    *pView = reinterpret_cast<VkImageView>(v.release());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkDestroyImageView(
+    VkDevice device, VkImageView imageView, const VkAllocationCallbacks* pAllocator) {
+    (void)device; (void)pAllocator;
+    delete reinterpret_cast<DxtImageView*>(imageView);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateSampler(
+    VkDevice device, const VkSamplerCreateInfo* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator, VkSampler* pSampler) {
+    (void)device; (void)pCreateInfo; (void)pAllocator;
+    if (!pSampler) return VK_ERROR_INITIALIZATION_FAILED;
+    *pSampler = reinterpret_cast<VkSampler>(new DxtSampler());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkDestroySampler(
+    VkDevice device, VkSampler sampler, const VkAllocationCallbacks* pAllocator) {
+    (void)device; (void)pAllocator;
+    delete reinterpret_cast<DxtSampler*>(sampler);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateDescriptorSetLayout(
+    VkDevice device, const VkDescriptorSetLayoutCreateInfo* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator, VkDescriptorSetLayout* pSetLayout) {
+    (void)device; (void)pAllocator;
+    if (!pCreateInfo || !pSetLayout) return VK_ERROR_INITIALIZATION_FAILED;
+    auto l = std::make_unique<DxtDescriptorSetLayout>();
+    l->binding_count = pCreateInfo->bindingCount;
+    *pSetLayout = reinterpret_cast<VkDescriptorSetLayout>(l.release());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkDestroyDescriptorSetLayout(
+    VkDevice device, VkDescriptorSetLayout descriptorSetLayout, const VkAllocationCallbacks* pAllocator) {
+    (void)device; (void)pAllocator;
+    delete reinterpret_cast<DxtDescriptorSetLayout*>(descriptorSetLayout);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateDescriptorPool(
+    VkDevice device, const VkDescriptorPoolCreateInfo* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator, VkDescriptorPool* pDescriptorPool) {
+    (void)device; (void)pAllocator;
+    if (!pCreateInfo || !pDescriptorPool) return VK_ERROR_INITIALIZATION_FAILED;
+    auto p = std::make_unique<DxtDescriptorPool>();
+    p->max_sets = pCreateInfo->maxSets;
+    *pDescriptorPool = reinterpret_cast<VkDescriptorPool>(p.release());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkDestroyDescriptorPool(
+    VkDevice device, VkDescriptorPool descriptorPool, const VkAllocationCallbacks* pAllocator) {
+    (void)device; (void)pAllocator;
+    delete reinterpret_cast<DxtDescriptorPool*>(descriptorPool);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkAllocateDescriptorSets(
+    VkDevice device, const VkDescriptorSetAllocateInfo* pAllocateInfo, VkDescriptorSet* pDescriptorSets) {
+    (void)device;
+    if (!pAllocateInfo || !pDescriptorSets) return VK_ERROR_INITIALIZATION_FAILED;
+    for (uint32_t i = 0; i < pAllocateInfo->descriptorSetCount; ++i) {
+        pDescriptorSets[i] = reinterpret_cast<VkDescriptorSet>(new DxtDescriptorSet());
+    }
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkFreeDescriptorSets(
+    VkDevice device, VkDescriptorPool descriptorPool, uint32_t descriptorSetCount, const VkDescriptorSet* pDescriptorSets) {
+    (void)device; (void)descriptorPool;
+    for (uint32_t i = 0; i < descriptorSetCount; ++i) {
+        delete reinterpret_cast<DxtDescriptorSet*>(pDescriptorSets[i]);
+    }
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkUpdateDescriptorSets(
+    VkDevice device, uint32_t descriptorWriteCount, const VkWriteDescriptorSet* pDescriptorWrites,
+    uint32_t descriptorCopyCount, const VkCopyDescriptorSet* pDescriptorCopies) {
+    (void)device; (void)descriptorWriteCount; (void)pDescriptorWrites; (void)descriptorCopyCount; (void)pDescriptorCopies;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateRenderPass(
+    VkDevice device, const VkRenderPassCreateInfo* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator, VkRenderPass* pRenderPass) {
+    (void)device; (void)pAllocator;
+    if (!pCreateInfo || !pRenderPass) return VK_ERROR_INITIALIZATION_FAILED;
+    auto rp = std::make_unique<DxtRenderPass>();
+    rp->attachment_count = pCreateInfo->attachmentCount;
+    *pRenderPass = reinterpret_cast<VkRenderPass>(rp.release());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkDestroyRenderPass(
+    VkDevice device, VkRenderPass renderPass, const VkAllocationCallbacks* pAllocator) {
+    (void)device; (void)pAllocator;
+    delete reinterpret_cast<DxtRenderPass*>(renderPass);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateFramebuffer(
+    VkDevice device, const VkFramebufferCreateInfo* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator, VkFramebuffer* pFramebuffer) {
+    (void)device; (void)pAllocator;
+    if (!pCreateInfo || !pFramebuffer) return VK_ERROR_INITIALIZATION_FAILED;
+    auto fb = std::make_unique<DxtFramebuffer>();
+    fb->width = pCreateInfo->width;
+    fb->height = pCreateInfo->height;
+    *pFramebuffer = reinterpret_cast<VkFramebuffer>(fb.release());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkDestroyFramebuffer(
+    VkDevice device, VkFramebuffer framebuffer, const VkAllocationCallbacks* pAllocator) {
+    (void)device; (void)pAllocator;
+    delete reinterpret_cast<DxtFramebuffer*>(framebuffer);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateQueryPool(
+    VkDevice device, const VkQueryPoolCreateInfo* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator, VkQueryPool* pQueryPool) {
+    (void)device; (void)pAllocator;
+    if (!pCreateInfo || !pQueryPool) return VK_ERROR_INITIALIZATION_FAILED;
+    auto qp = std::make_unique<DxtQueryPool>();
+    qp->count = pCreateInfo->queryCount;
+    qp->values.assign(qp->count, 0);
+    *pQueryPool = reinterpret_cast<VkQueryPool>(qp.release());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkDestroyQueryPool(
+    VkDevice device, VkQueryPool queryPool, const VkAllocationCallbacks* pAllocator) {
+    (void)device; (void)pAllocator;
+    delete reinterpret_cast<DxtQueryPool*>(queryPool);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkGetQueryPoolResults(
+    VkDevice device, VkQueryPool queryPool, uint32_t firstQuery, uint32_t queryCount,
+    size_t dataSize, void* pData, VkDeviceSize stride, VkQueryResultFlags flags) {
+    (void)device; (void)queryPool; (void)firstQuery; (void)queryCount; (void)stride; (void)flags;
+    if (pData && dataSize > 0) memset(pData, 0, dataSize);
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkResetQueryPool(
+    VkDevice device, VkQueryPool queryPool, uint32_t firstQuery, uint32_t queryCount) {
+    (void)device; (void)queryPool; (void)firstQuery; (void)queryCount;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateAndroidSurfaceKHR(
+    VkInstance instance, const VkAndroidSurfaceCreateInfoKHR* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator, VkSurfaceKHR* pSurface) {
+    (void)instance; (void)pAllocator;
+    if (!pCreateInfo || !pSurface) return VK_ERROR_INITIALIZATION_FAILED;
+    auto s = std::make_unique<DxtSurface>();
+    s->window = pCreateInfo->window;
+    *pSurface = reinterpret_cast<VkSurfaceKHR>(s.release());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkDestroySurfaceKHR(
+    VkInstance instance, VkSurfaceKHR surface, const VkAllocationCallbacks* pAllocator) {
+    (void)instance; (void)pAllocator;
+    delete reinterpret_cast<DxtSurface*>(surface);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkGetPhysicalDeviceSurfaceSupportKHR(
+    VkPhysicalDevice physicalDevice, uint32_t queueFamilyIndex, VkSurfaceKHR surface, VkBool32* pSupported) {
+    (void)physicalDevice; (void)queueFamilyIndex; (void)surface;
+    if (pSupported) *pSupported = VK_TRUE;
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+    VkPhysicalDevice physicalDevice, VkSurfaceKHR surface, VkSurfaceCapabilitiesKHR* pSurfaceCapabilities) {
+    (void)physicalDevice; (void)surface;
+    if (!pSurfaceCapabilities) return VK_ERROR_INITIALIZATION_FAILED;
+    memset(pSurfaceCapabilities, 0, sizeof(*pSurfaceCapabilities));
+    pSurfaceCapabilities->minImageCount = 2;
+    pSurfaceCapabilities->maxImageCount = 4;
+    pSurfaceCapabilities->currentExtent = {1280, 720};
+    pSurfaceCapabilities->minImageExtent = {1, 1};
+    pSurfaceCapabilities->maxImageExtent = {16384, 16384};
+    pSurfaceCapabilities->maxImageArrayLayers = 1;
+    pSurfaceCapabilities->supportedTransforms = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    pSurfaceCapabilities->currentTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    pSurfaceCapabilities->supportedCompositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR | VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    pSurfaceCapabilities->supportedUsageFlags = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkGetPhysicalDeviceSurfaceFormatsKHR(
+    VkPhysicalDevice physicalDevice, VkSurfaceKHR surface, uint32_t* pSurfaceFormatCount, VkSurfaceFormatKHR* pSurfaceFormats) {
+    (void)physicalDevice; (void)surface;
+    if (!pSurfaceFormatCount) return VK_ERROR_INITIALIZATION_FAILED;
+    static const VkSurfaceFormatKHR kFmts[] = {
+        {VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR},
+        {VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR},
+    };
+    if (!pSurfaceFormats) { *pSurfaceFormatCount = 2; return VK_SUCCESS; }
+    uint32_t n = std::min(*pSurfaceFormatCount, 2u);
+    memcpy(pSurfaceFormats, kFmts, n * sizeof(VkSurfaceFormatKHR));
+    *pSurfaceFormatCount = n;
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkGetPhysicalDeviceSurfacePresentModesKHR(
+    VkPhysicalDevice physicalDevice, VkSurfaceKHR surface, uint32_t* pPresentModeCount, VkPresentModeKHR* pPresentModes) {
+    (void)physicalDevice; (void)surface;
+    if (!pPresentModeCount) return VK_ERROR_INITIALIZATION_FAILED;
+    static const VkPresentModeKHR kModes[] = {VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR};
+    if (!pPresentModes) { *pPresentModeCount = 2; return VK_SUCCESS; }
+    uint32_t n = std::min(*pPresentModeCount, 2u);
+    memcpy(pPresentModes, kModes, n * sizeof(VkPresentModeKHR));
+    *pPresentModeCount = n;
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkCreateSwapchainKHR(
+    VkDevice device, const VkSwapchainCreateInfoKHR* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator, VkSwapchainKHR* pSwapchain) {
+    (void)device; (void)pAllocator;
+    if (!pCreateInfo || !pSwapchain) return VK_ERROR_INITIALIZATION_FAILED;
+    auto sw = std::make_unique<DxtSwapchain>();
+    sw->extent = pCreateInfo->imageExtent;
+    sw->format = pCreateInfo->imageFormat;
+    uint32_t cnt = std::max(pCreateInfo->minImageCount, 2u);
+    for (uint32_t i = 0; i < cnt; ++i) {
+        auto* img = new DxtImage();
+        img->is_swapchain = true;
+        img->info.format = sw->format;
+        img->info.extent = {sw->extent.width, sw->extent.height, 1};
+        sw->images.push_back(img);
+    }
+    *pSwapchain = reinterpret_cast<VkSwapchainKHR>(sw.release());
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkDestroySwapchainKHR(
+    VkDevice device, VkSwapchainKHR swapchain, const VkAllocationCallbacks* pAllocator) {
+    (void)device; (void)pAllocator;
+    auto* sw = reinterpret_cast<DxtSwapchain*>(swapchain);
+    if (!sw) return;
+    for (auto* img : sw->images) delete img;
+    delete sw;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkGetSwapchainImagesKHR(
+    VkDevice device, VkSwapchainKHR swapchain, uint32_t* pSwapchainImageCount, VkImage* pSwapchainImages) {
+    (void)device;
+    auto* sw = reinterpret_cast<DxtSwapchain*>(swapchain);
+    if (!sw || !pSwapchainImageCount) return VK_ERROR_INITIALIZATION_FAILED;
+    if (!pSwapchainImages) { *pSwapchainImageCount = static_cast<uint32_t>(sw->images.size()); return VK_SUCCESS; }
+    uint32_t n = std::min(*pSwapchainImageCount, static_cast<uint32_t>(sw->images.size()));
+    for (uint32_t i = 0; i < n; ++i) pSwapchainImages[i] = reinterpret_cast<VkImage>(sw->images[i]);
+    *pSwapchainImageCount = n;
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkAcquireNextImageKHR(
+    VkDevice device, VkSwapchainKHR swapchain, uint64_t timeout,
+    VkSemaphore semaphore, VkFence fence, uint32_t* pImageIndex) {
+    (void)device; (void)timeout; (void)semaphore;
+    auto* sw = reinterpret_cast<DxtSwapchain*>(swapchain);
+    if (!sw || !pImageIndex) return VK_ERROR_INITIALIZATION_FAILED;
+    *pImageIndex = sw->next_idx % static_cast<uint32_t>(sw->images.size());
+    sw->next_idx++;
+    if (fence != VK_NULL_HANDLE) reinterpret_cast<DxtFence*>(fence)->signaled.store(true);
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL dxt_vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo) {
+    (void)queue; (void)pPresentInfo;
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL dxt_vkCmdBeginRendering(VkCommandBuffer commandBuffer, const VkRenderingInfo* pRenderingInfo) {
+    (void)commandBuffer; (void)pRenderingInfo;
+}
+VKAPI_ATTR void VKAPI_CALL dxt_vkCmdEndRendering(VkCommandBuffer commandBuffer) { (void)commandBuffer; }
+VKAPI_ATTR void VKAPI_CALL dxt_vkCmdPipelineBarrier(
+    VkCommandBuffer commandBuffer, VkPipelineStageFlags srcStageMask, VkPipelineStageFlags dstStageMask,
+    VkDependencyFlags dependencyFlags, uint32_t memoryBarrierCount, const VkMemoryBarrier* pMemoryBarriers,
+    uint32_t bufferMemoryBarrierCount, const VkBufferMemoryBarrier* pBufferMemoryBarriers,
+    uint32_t imageMemoryBarrierCount, const VkImageMemoryBarrier* pImageMemoryBarriers) {
+    (void)commandBuffer; (void)srcStageMask; (void)dstStageMask; (void)dependencyFlags;
+    (void)memoryBarrierCount; (void)pMemoryBarriers; (void)bufferMemoryBarrierCount; (void)pBufferMemoryBarriers;
+    (void)imageMemoryBarrierCount; (void)pImageMemoryBarriers;
+}
+VKAPI_ATTR void VKAPI_CALL dxt_vkCmdPipelineBarrier2(VkCommandBuffer commandBuffer, const VkDependencyInfo* pDependencyInfo) {
+    (void)commandBuffer; (void)pDependencyInfo;
+}
+VKAPI_ATTR void VKAPI_CALL dxt_vkCmdBindDescriptorSets(
+    VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint, VkPipelineLayout layout,
+    uint32_t firstSet, uint32_t descriptorSetCount, const VkDescriptorSet* pDescriptorSets,
+    uint32_t dynamicOffsetCount, const uint32_t* pDynamicOffsets) {
+    (void)commandBuffer; (void)pipelineBindPoint; (void)layout; (void)firstSet;
+    (void)descriptorSetCount; (void)pDescriptorSets; (void)dynamicOffsetCount; (void)pDynamicOffsets;
+}
+VKAPI_ATTR void VKAPI_CALL dxt_vkCmdPushConstants(
+    VkCommandBuffer commandBuffer, VkPipelineLayout layout, VkShaderStageFlags stageFlags,
+    uint32_t offset, uint32_t size, const void* pValues) {
+    (void)commandBuffer; (void)layout; (void)stageFlags; (void)offset; (void)size; (void)pValues;
+}
+VKAPI_ATTR void VKAPI_CALL dxt_vkCmdBindVertexBuffers(
+    VkCommandBuffer commandBuffer, uint32_t firstBinding, uint32_t bindingCount,
+    const VkBuffer* pBuffers, const VkDeviceSize* pOffsets) {
+    (void)commandBuffer; (void)firstBinding; (void)bindingCount; (void)pBuffers; (void)pOffsets;
+}
+VKAPI_ATTR void VKAPI_CALL dxt_vkCmdBindIndexBuffer(
+    VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset, VkIndexType indexType) {
+    (void)commandBuffer; (void)buffer; (void)offset; (void)indexType;
+}
+VKAPI_ATTR void VKAPI_CALL dxt_vkCmdSetViewport(
+    VkCommandBuffer commandBuffer, uint32_t firstViewport, uint32_t viewportCount, const VkViewport* pViewports) {
+    (void)commandBuffer; (void)firstViewport; (void)viewportCount; (void)pViewports;
+}
+VKAPI_ATTR void VKAPI_CALL dxt_vkCmdSetScissor(
+    VkCommandBuffer commandBuffer, uint32_t firstScissor, uint32_t scissorCount, const VkRect2D* pScissors) {
+    (void)commandBuffer; (void)firstScissor; (void)scissorCount; (void)pScissors;
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL dxt_vkQueueWaitIdle(VkQueue queue) {
     (void)queue;
     return VK_SUCCESS;
@@ -940,6 +1554,62 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL dxt_vkGetDeviceProcAddr(VkDevice device
     if (strcmp(pName, "vkCmdBindPipeline") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdBindPipeline);
     if (strcmp(pName, "vkCmdDispatch") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdDispatch);
     if (strcmp(pName, "vkCmdDraw") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdDraw);
+    if (strcmp(pName, "vkGetBufferDeviceAddress") == 0 || strcmp(pName, "vkGetBufferDeviceAddressKHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkGetBufferDeviceAddress);
+    if (strcmp(pName, "vkCreateSemaphore") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCreateSemaphore);
+    if (strcmp(pName, "vkDestroySemaphore") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDestroySemaphore);
+    if (strcmp(pName, "vkGetSemaphoreCounterValue") == 0 || strcmp(pName, "vkGetSemaphoreCounterValueKHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkGetSemaphoreCounterValue);
+    if (strcmp(pName, "vkSignalSemaphore") == 0 || strcmp(pName, "vkSignalSemaphoreKHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkSignalSemaphore);
+    if (strcmp(pName, "vkWaitSemaphores") == 0 || strcmp(pName, "vkWaitSemaphoresKHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkWaitSemaphores);
+    if (strcmp(pName, "vkCreateImage") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCreateImage);
+    if (strcmp(pName, "vkDestroyImage") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDestroyImage);
+    if (strcmp(pName, "vkGetImageMemoryRequirements") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkGetImageMemoryRequirements);
+    if (strcmp(pName, "vkGetImageMemoryRequirements2") == 0 || strcmp(pName, "vkGetImageMemoryRequirements2KHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkGetImageMemoryRequirements2);
+    if (strcmp(pName, "vkBindImageMemory") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkBindImageMemory);
+    if (strcmp(pName, "vkBindImageMemory2") == 0 || strcmp(pName, "vkBindImageMemory2KHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkBindImageMemory2);
+    if (strcmp(pName, "vkCreateImageView") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCreateImageView);
+    if (strcmp(pName, "vkDestroyImageView") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDestroyImageView);
+    if (strcmp(pName, "vkCreateSampler") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCreateSampler);
+    if (strcmp(pName, "vkDestroySampler") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDestroySampler);
+    if (strcmp(pName, "vkCreateDescriptorSetLayout") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCreateDescriptorSetLayout);
+    if (strcmp(pName, "vkDestroyDescriptorSetLayout") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDestroyDescriptorSetLayout);
+    if (strcmp(pName, "vkCreateDescriptorPool") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCreateDescriptorPool);
+    if (strcmp(pName, "vkDestroyDescriptorPool") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDestroyDescriptorPool);
+    if (strcmp(pName, "vkAllocateDescriptorSets") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkAllocateDescriptorSets);
+    if (strcmp(pName, "vkFreeDescriptorSets") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkFreeDescriptorSets);
+    if (strcmp(pName, "vkUpdateDescriptorSets") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkUpdateDescriptorSets);
+    if (strcmp(pName, "vkCreateRenderPass") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCreateRenderPass);
+    if (strcmp(pName, "vkDestroyRenderPass") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDestroyRenderPass);
+    if (strcmp(pName, "vkCreateFramebuffer") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCreateFramebuffer);
+    if (strcmp(pName, "vkDestroyFramebuffer") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDestroyFramebuffer);
+    if (strcmp(pName, "vkCreateQueryPool") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCreateQueryPool);
+    if (strcmp(pName, "vkDestroyQueryPool") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDestroyQueryPool);
+    if (strcmp(pName, "vkGetQueryPoolResults") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkGetQueryPoolResults);
+    if (strcmp(pName, "vkResetQueryPool") == 0 || strcmp(pName, "vkResetQueryPoolEXT") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkResetQueryPool);
+    if (strcmp(pName, "vkCreateSwapchainKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCreateSwapchainKHR);
+    if (strcmp(pName, "vkDestroySwapchainKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDestroySwapchainKHR);
+    if (strcmp(pName, "vkGetSwapchainImagesKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkGetSwapchainImagesKHR);
+    if (strcmp(pName, "vkAcquireNextImageKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkAcquireNextImageKHR);
+    if (strcmp(pName, "vkQueuePresentKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkQueuePresentKHR);
+    if (strcmp(pName, "vkCmdBeginRendering") == 0 || strcmp(pName, "vkCmdBeginRenderingKHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdBeginRendering);
+    if (strcmp(pName, "vkCmdEndRendering") == 0 || strcmp(pName, "vkCmdEndRenderingKHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdEndRendering);
+    if (strcmp(pName, "vkCmdPipelineBarrier") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdPipelineBarrier);
+    if (strcmp(pName, "vkCmdPipelineBarrier2") == 0 || strcmp(pName, "vkCmdPipelineBarrier2KHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdPipelineBarrier2);
+    if (strcmp(pName, "vkCmdBindDescriptorSets") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdBindDescriptorSets);
+    if (strcmp(pName, "vkCmdPushConstants") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdPushConstants);
+    if (strcmp(pName, "vkCmdBindVertexBuffers") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdBindVertexBuffers);
+    if (strcmp(pName, "vkCmdBindIndexBuffer") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdBindIndexBuffer);
+    if (strcmp(pName, "vkCmdSetViewport") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdSetViewport);
+    if (strcmp(pName, "vkCmdSetScissor") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCmdSetScissor);
     if (strcmp(pName, "vkQueueWaitIdle") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkQueueWaitIdle);
     if (strcmp(pName, "vkDeviceWaitIdle") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDeviceWaitIdle);
     return nullptr;
@@ -948,8 +1618,21 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL dxt_vkGetDeviceProcAddr(VkDevice device
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL dxt_vkGetInstanceProcAddr(VkInstance instance, const char* pName) {
     if (!pName) return nullptr;
     if (strcmp(pName, "vkGetInstanceProcAddr") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkGetInstanceProcAddr);
+    if (strcmp(pName, "vkEnumerateInstanceVersion") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkEnumerateInstanceVersion);
+    if (strcmp(pName, "vkEnumerateInstanceExtensionProperties") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkEnumerateInstanceExtensionProperties);
     if (strcmp(pName, "vkCreateInstance") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCreateInstance);
     if (strcmp(pName, "vkDestroyInstance") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDestroyInstance);
+    if (strcmp(pName, "vkCreateAndroidSurfaceKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkCreateAndroidSurfaceKHR);
+    if (strcmp(pName, "vkDestroySurfaceKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkDestroySurfaceKHR);
+    if (strcmp(pName, "vkGetPhysicalDeviceSurfaceSupportKHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkGetPhysicalDeviceSurfaceSupportKHR);
+    if (strcmp(pName, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkGetPhysicalDeviceSurfaceCapabilitiesKHR);
+    if (strcmp(pName, "vkGetPhysicalDeviceSurfaceFormatsKHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkGetPhysicalDeviceSurfaceFormatsKHR);
+    if (strcmp(pName, "vkGetPhysicalDeviceSurfacePresentModesKHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkGetPhysicalDeviceSurfacePresentModesKHR);
     if (strcmp(pName, "vkEnumeratePhysicalDevices") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkEnumeratePhysicalDevices);
     if (strcmp(pName, "vkGetPhysicalDeviceProperties") == 0) return reinterpret_cast<PFN_vkVoidFunction>(dxt_vkGetPhysicalDeviceProperties);
     if (strcmp(pName, "vkGetPhysicalDeviceProperties2") == 0 || strcmp(pName, "vkGetPhysicalDeviceProperties2KHR") == 0)

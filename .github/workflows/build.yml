@@ -42,6 +42,11 @@ jobs:
             --out dist/powervr-dxt-compat-driver.wcp \
             --adrenotools-zip dist/powervr-dxt-compat-adrenotools.zip \
             --version "0.1.0-${GITHUB_SHA::7}"
+          python3 tools/package_wcp.py \
+            --so build/libvulkan_dxt.so \
+            --out dist/powervr-dxt-turnip-driver.wcp \
+            --adrenotools-zip dist/powervr-dxt-turnip-adrenotools.zip \
+            --version "0.1.0-${GITHUB_SHA::7}"
 
       - name: Upload driver artifacts
         uses: actions/upload-artifact@v4
@@ -58,6 +63,8 @@ jobs:
             manifests/VkLayer_powervr_compat.json
             dist/powervr-dxt-compat-driver.wcp
             dist/powervr-dxt-compat-adrenotools.zip
+            dist/powervr-dxt-turnip-driver.wcp
+            dist/powervr-dxt-turnip-adrenotools.zip
 
       - name: Publish latest GitHub Release
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

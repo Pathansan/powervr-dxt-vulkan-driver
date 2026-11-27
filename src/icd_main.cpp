@@ -28,7 +28,8 @@ static bool env_flag_enabled(const char* name) {
 }
 
 static bool bcn_emulation_enabled() {
-    return env_flag_enabled("PVR_ICD_EMULATE_BCN") || env_flag_enabled("PVR_ICD_SPOOF_BC");
+    // Enabled by default for GameNative / Winlator / DXVK / VKD3D-Proton out-of-the-box BC1-BC7 support.
+    return !env_flag_enabled("PVR_ICD_DISABLE_BCN");
 }
 
 static uint64_t read_meminfo_available_bytes() {
@@ -444,7 +445,7 @@ VKAPI_ATTR VkResult VKAPI_CALL pvr_vkEnumerateDeviceExtensionProperties(
 
 static void apply_feature_overrides(VkPhysicalDeviceFeatures* f) {
     if (!f) return;
-    if (env_flag_enabled("PVR_ICD_SPOOF_BC")) {
+    if (!env_flag_enabled("PVR_ICD_DISABLE_BCN")) {
         f->textureCompressionBC = VK_TRUE;
     }
     if (env_flag_enabled("PVR_ICD_SPOOF_PIPELINE_STATS")) {

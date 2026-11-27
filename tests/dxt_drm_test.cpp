@@ -330,6 +330,53 @@ int main(int argc, char** argv) {
     pDestroyShader(dev, mod, nullptr);
     printf("PASS: Phase 4 vkCreateShaderModule + vkCreateComputePipelines + vkCmdDispatch verified\n");
 
+    // GameNative / DXVK / VKD3D-Proton (DX12) readiness check on libvulkan_dxt.so
+    auto pGetBda = reinterpret_cast<PFN_vkGetBufferDeviceAddress>(pGetDevProc(dev, "vkGetBufferDeviceAddress"));
+    auto pCreateSem = reinterpret_cast<PFN_vkCreateSemaphore>(pGetDevProc(dev, "vkCreateSemaphore"));
+    auto pDestroySem = reinterpret_cast<PFN_vkDestroySemaphore>(pGetDevProc(dev, "vkDestroySemaphore"));
+    auto pSigSem = reinterpret_cast<PFN_vkSignalSemaphore>(pGetDevProc(dev, "vkSignalSemaphore"));
+    auto pGetSemVal = reinterpret_cast<PFN_vkGetSemaphoreCounterValue>(pGetDevProc(dev, "vkGetSemaphoreCounterValue"));
+    auto pCreateImg = reinterpret_cast<PFN_vkCreateImage>(pGetDevProc(dev, "vkCreateImage"));
+    auto pDestroyImg = reinterpret_cast<PFN_vkDestroyImage>(pGetDevProc(dev, "vkDestroyImage"));
+    auto pCreateSw = reinterpret_cast<PFN_vkCreateSwapchainKHR>(pGetDevProc(dev, "vkCreateSwapchainKHR"));
+    auto pDestroySw = reinterpret_cast<PFN_vkDestroySwapchainKHR>(pGetDevProc(dev, "vkDestroySwapchainKHR"));
+    CHECK(pGetBda && pCreateSem && pSigSem && pGetSemVal && pCreateImg && pCreateSw, "DX12/VKD3D-Proton APIs exported");
+
+    VkBufferDeviceAddressInfo bdai{};
+    bdai.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+    bdai.buffer = buf_a;
+    VkDeviceAddress bda = pGetBda(dev, &bdai);
+    CHECK(bda >= 0x8000000000ULL, "vkGetBufferDeviceAddress returns real GPU VA");
+
+    VkSemaphoreTypeCreateInfo stci{};
+    stci.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
+    stci.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+    stci.initialValue = 1;
+    VkSemaphoreCreateInfo sci{};
+    sci.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    sci.pNext = &stci;
+    VkSemaphore sem = VK_NULL_HANDLE;
+    CHECK(pCreateSem(dev, &sci, nullptr, &sem) == VK_SUCCESS, "vkCreateSemaphore(TIMELINE)");
+    VkSemaphoreSignalInfo ssi{};
+    ssi.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
+    ssi.semaphore = sem;
+    ssi.value = 42;
+    CHECK(pSigSem(dev, &ssi) == VK_SUCCESS, "vkSignalSemaphore");
+    uint64_t sem_val = 0;
+    CHECK(pGetSemVal(dev, sem, &sem_val) == VK_SUCCESS && sem_val == 42, "vkGetSemaphoreCounterValue == 42");
+    pDestroySem(dev, sem, nullptr);
+
+    VkSwapchainCreateInfoKHR swci{};
+    swci.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+    swci.minImageCount = 2;
+    swci.imageFormat = VK_FORMAT_R8G8B8A8_UNORM;
+    swci.imageExtent = {1280, 720};
+    VkSwapchainKHR sw = VK_NULL_HANDLE;
+    CHECK(pCreateSw(dev, &swci, nullptr, &sw) == VK_SUCCESS, "vkCreateSwapchainKHR");
+    pDestroySw(dev, sw, nullptr);
+    printf("PASS: DX12/VKD3D-Proton BDA=0x%llx + TimelineSemaphore(42) + Swapchain verified\n",
+           static_cast<unsigned long long>(bda));
+
     pDestroyFence(dev, fence, nullptr);
     pDestroyPool(dev, pool, nullptr);
     pDestroyBuf(dev, buf_a, nullptr);

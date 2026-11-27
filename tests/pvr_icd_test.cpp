@@ -28,8 +28,7 @@ static uint32_t find_mem_type(const VkPhysicalDeviceMemoryProperties& mp, uint32
 
 int main(int argc, char** argv) {
     const char* icd_path = (argc > 1) ? argv[1] : "./libvulkan.powervr_compat.so";
-    setenv("PVR_ICD_EMULATE_BCN", "1", 1);
-    setenv("PVR_ICD_SPOOF_BC", "1", 1);
+    // Verify BCn & DX12/VKD3D-Proton features work out-of-the-box without env vars (as in GameNative/Winlator)
 
     void* lib = dlopen(icd_path, RTLD_NOW | RTLD_LOCAL);
     if (!lib) {
@@ -109,6 +108,41 @@ int main(int argc, char** argv) {
     CHECK(has_eds3, "VK_EXT_extended_dynamic_state3 advertised");
     CHECK(!has_gpl, "VK_EXT_graphics_pipeline_library filtered out");
     printf("PASS: Device extensions verified (total=%u)\n", ext_count);
+
+    // Verify DX12 (VKD3D-Proton) & DXVK 2.4+ required extensions & Vulkan 1.2/1.3 features
+    const char* dx12_exts[] = {
+        "VK_KHR_timeline_semaphore",
+        "VK_KHR_buffer_device_address",
+        "VK_KHR_dynamic_rendering",
+        "VK_KHR_synchronization2",
+        "VK_EXT_robustness2",
+        "VK_EXT_descriptor_indexing",
+        "VK_EXT_transform_feedback",
+        VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME,
+        VK_EXT_MEMORY_BUDGET_EXTENSION_NAME,
+    };
+    for (const char* req : dx12_exts) {
+        bool found = false;
+        for (const auto& e : exts) {
+            if (strcmp(e.extensionName, req) == 0) { found = true; break; }
+        }
+        CHECK(found, req);
+    }
+    VkPhysicalDeviceVulkan12Features f12_q{};
+    f12_q.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    VkPhysicalDeviceVulkan13Features f13_q{};
+    f13_q.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+    f13_q.pNext = &f12_q;
+    VkPhysicalDeviceFeatures2 f2_q{};
+    f2_q.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    f2_q.pNext = &f13_q;
+    auto pGetFeatures2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(gipa(inst, "vkGetPhysicalDeviceFeatures2"));
+    CHECK(pGetFeatures2 != nullptr, "vkGetPhysicalDeviceFeatures2");
+    pGetFeatures2(phys[0], &f2_q);
+    CHECK(f2_q.features.textureCompressionBC == VK_TRUE, "textureCompressionBC default ON");
+    CHECK(f12_q.timelineSemaphore == VK_TRUE && f12_q.bufferDeviceAddress == VK_TRUE, "DX12 timelineSemaphore + BDA");
+    CHECK(f13_q.dynamicRendering == VK_TRUE && f13_q.synchronization2 == VK_TRUE, "DX12 dynamicRendering + sync2");
+    printf("PASS: DX12 (VKD3D-Proton) extensions & Vulkan 1.2/1.3 + BCn features verified\n");
 
     VkFormatProperties bc1_fp{};
     pGetFormatProps(phys[0], VK_FORMAT_BC1_RGBA_UNORM_BLOCK, &bc1_fp);
