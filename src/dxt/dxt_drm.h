@@ -82,7 +82,7 @@ public:
                     const void* in_data, uint32_t in_size,
                     void* out_data, uint32_t out_size) const;
 
-    bool create_devmem_ctx(uint64_t* out_ctx);
+    bool create_devmem_ctx(uint64_t* out_ctx, uint64_t* out_priv_data = nullptr);
     void destroy_devmem_ctx(uint64_t ctx);
 
     bool create_devmem_heap(uint64_t devmem_ctx, uint32_t heap_index, uint64_t* out_heap);
@@ -100,14 +100,14 @@ public:
     bool sync_prim_set(uint64_t sync_block_handle, uint32_t index, uint32_t value);
 
     // Phase 3: Compute context & CDM hardware kick submission
-    bool create_compute_ctx(uint64_t devmem_ctx, uint64_t* out_compute_ctx);
+    bool create_compute_ctx(uint64_t devmem_ctx, uint64_t priv_data, uint64_t* out_compute_ctx);
     void destroy_compute_ctx(uint64_t compute_ctx);
     bool kick_cdm(uint64_t compute_ctx, uint64_t cdm_ctrl_stream_gpu_va,
                   uint64_t sync_block_handle, uint32_t sync_offset, uint32_t sync_value,
                   uint32_t* out_job_ref = nullptr);
 
     // Phase 3: Render context (TA/3D)
-    bool create_render_ctx(uint64_t devmem_ctx, uint64_t* out_render_ctx);
+    bool create_render_ctx(uint64_t devmem_ctx, uint64_t priv_data, uint64_t* out_render_ctx);
     void destroy_render_ctx(uint64_t render_ctx);
 
 private:

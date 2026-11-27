@@ -40,8 +40,11 @@ int main(int argc, char** argv) {
     }
 
     uint64_t devmem_ctx = 0;
-    CHECK(drm.create_devmem_ctx(&devmem_ctx) && devmem_ctx != 0, "BridgeDevmemIntCtxCreate");
-    printf("PASS: Created GPU MMU DevMem context=0x%llx\n", static_cast<unsigned long long>(devmem_ctx));
+    uint64_t devmem_priv = 0;
+    CHECK(drm.create_devmem_ctx(&devmem_ctx, &devmem_priv) && devmem_ctx != 0, "BridgeDevmemIntCtxCreate");
+    printf("PASS: Created GPU MMU DevMem context=0x%llx priv_data=0x%llx\n",
+           static_cast<unsigned long long>(devmem_ctx),
+           static_cast<unsigned long long>(devmem_priv));
 
     dxt::DxtBo bo{};
     // Verified on Pixel 10 Pro XL: gpu_mode=0 (coherent), cpu_mode=0 (coherent) -> 0x80000033
@@ -80,10 +83,16 @@ int main(int argc, char** argv) {
         printf("\n");
     }
 
-    // Phase 3: Compute Context creation + minimal CDM STREAM_TERMINATE kick
+    // Phase 3: Compute Context + Render Context creation + minimal CDM STREAM_TERMINATE kick
     uint64_t compute_ctx = 0;
-    CHECK(drm.create_compute_ctx(devmem_ctx, &compute_ctx) && compute_ctx != 0, "BridgeRGXCreateComputeContext");
+    CHECK(drm.create_compute_ctx(devmem_ctx, devmem_priv, &compute_ctx) && compute_ctx != 0, "BridgeRGXCreateComputeContext");
     printf("PASS: Created RGX Compute Context=0x%llx\n", static_cast<unsigned long long>(compute_ctx));
+
+    uint64_t render_ctx = 0;
+    if (drm.create_render_ctx(devmem_ctx, devmem_priv, &render_ctx) && render_ctx != 0) {
+        printf("PASS: Created RGX Render Context=0x%llx\n", static_cast<unsigned long long>(render_ctx));
+        drm.destroy_render_ctx(render_ctx);
+    }
 
     // Write CDMCTRL_STREAM_TERMINATE (block type 2 = 0x40000000 in upper bits; 0x40000000 or 0x2 << 30)
     // Even if CDMCTRL encoding needs adjustment, test BridgeRGXKickCDM ioctl acceptance

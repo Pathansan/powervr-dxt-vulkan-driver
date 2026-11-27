@@ -170,7 +170,7 @@ void DxtDevice::close_device() {
     }
 }
 
-bool DxtDevice::create_devmem_ctx(uint64_t* out_ctx) {
+bool DxtDevice::create_devmem_ctx(uint64_t* out_ctx, uint64_t* out_priv_data) {
     if (!is_connected() || !out_ctx) return false;
     PvrBridgeDevmemCtxCreateIn in{};
     in.kernel_memory_ctx = 0;
@@ -181,6 +181,7 @@ bool DxtDevice::create_devmem_ctx(uint64_t* out_ctx) {
         return false;
     }
     *out_ctx = out.devmem_server_ctx;
+    if (out_priv_data) *out_priv_data = out.priv_data;
     return true;
 }
 
@@ -409,13 +410,14 @@ bool DxtDevice::sync_prim_set(uint64_t sync_block_handle, uint32_t index, uint32
     return rc == 0 && out.error == PVRSRV_OK;
 }
 
-bool DxtDevice::create_compute_ctx(uint64_t devmem_ctx, uint64_t* out_compute_ctx) {
+bool DxtDevice::create_compute_ctx(uint64_t devmem_ctx, uint64_t priv_data, uint64_t* out_compute_ctx) {
     if (!is_connected() || devmem_ctx == 0 || !out_compute_ctx) return false;
     uint8_t static_cmd[120]{};
     uint8_t notify_addr[16]{};
 
     PvrBridgeCreateComputeCtxIn in{};
     in.devmem_ctx = devmem_ctx;
+    in.priv_data = priv_data;
     in.static_cmd_ptr = reinterpret_cast<uint64_t>(static_cmd);
     in.notify_addr_ptr = reinterpret_cast<uint64_t>(notify_addr);
     in.static_cmd_size = sizeof(static_cmd);
@@ -474,7 +476,7 @@ bool DxtDevice::kick_cdm(uint64_t compute_ctx, uint64_t cdm_ctrl_stream_gpu_va,
     return true;
 }
 
-bool DxtDevice::create_render_ctx(uint64_t devmem_ctx, uint64_t* out_render_ctx) {
+bool DxtDevice::create_render_ctx(uint64_t devmem_ctx, uint64_t priv_data, uint64_t* out_render_ctx) {
     if (!is_connected() || devmem_ctx == 0 || !out_render_ctx) return false;
     uint8_t static_cmd[256]{};
     uint8_t ta_notify[16]{};
@@ -482,6 +484,7 @@ bool DxtDevice::create_render_ctx(uint64_t devmem_ctx, uint64_t* out_render_ctx)
 
     PvrBridgeCreateRenderCtxIn in{};
     in.devmem_ctx = devmem_ctx;
+    in.priv_data = priv_data;
     in.static_cmd_ptr = reinterpret_cast<uint64_t>(static_cmd);
     in.ta_notify_ptr = reinterpret_cast<uint64_t>(ta_notify);
     in.td_notify_ptr = reinterpret_cast<uint64_t>(td_notify);
