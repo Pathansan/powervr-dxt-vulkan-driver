@@ -8,10 +8,13 @@ A compiled C++17 Vulkan ICD, wrapper ICD, and reverse-engineering repository tar
 
 | Document | Contents |
 |---|---|
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Deep-dive into HAL (`HMI`) loading, `x18` TEB guard, `VK_EXT_map_memory_placed` emulation, BC1–BC7 software decode & staging pool, TBDR rendering sanitizer, and `pNext` filtering |
-| [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) | Complete reference for all 11 environment variables, Wine/DXVK/GameNative presets, and diagnostic logging |
-| [`docs/POWERVR_DXT_RE.md`](docs/POWERVR_DXT_RE.md) | Pixel 10 Pro XL `/vendor/lib64` ELF analysis (`vulkan.powervr.so`, `libsrv_um.so`, `libusc.so`), `/dev/dri/renderD128` DRM interface, and `vkjson` hardware topology |
-| [`AGENT.md`](AGENT.md) | Investigation history, prior `gamenative-powervr-wrapper` telemetry, and engineering handoff notes |
+| [`docs/DRM_KERNEL_UAPI.md`](docs/DRM_KERNEL_UAPI.md) | Complete reverse-engineered `/dev/dri/renderD128` (`pvrsrvkm`) ioctl table (`0xC0206440` + sync ioctls), all 144 bridge calls across 18 groups, and verified `BridgeConnect` / PMR / DevMem wire structs |
+| [`docs/USC_SHADER_ISA.md`](docs/USC_SHADER_ISA.md) | 3-stage OEM shader pipeline (`libufwriter.so` BIL -> `libusc.so` USC2 -> `vulkan.powervr.so` Zeus/PDS), BVNC `71.2.2448.1212` feature bitmasks, and `/vendor/etc/powervr.ini` hardware quirks |
+| [`docs/TURNIP_DXT_ARCHITECTURE.md`](docs/TURNIP_DXT_ARCHITECTURE.md) | Architecture & roadmap of `libvulkan_dxt.so` — our standalone Turnip-style open-source Vulkan ICD talking directly to `/dev/dri/renderD128` with zero vendor blobs |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Technical deep-dive of `libvulkan.powervr_compat.so` (HAL `HMI` bridge, `x18` guard, `VK_EXT_map_memory_placed`, BC1–BC7 staging pool, TBDR sanitizer) |
+| [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) | Reference for all 11 environment variables, Wine/DXVK/GameNative profiles, and `PVR_ICD` diagnostic logging |
+| [`docs/POWERVR_DXT_RE.md`](docs/POWERVR_DXT_RE.md) | Pixel 10 Pro XL `/vendor/lib64` ELF analysis, `/gpu0@34800000` sysfs/devfreq clock table (198–1094 MHz), and `vkjson` hardware topology |
+| [`AGENT.md`](AGENT.md) | Complete AI Agent handoff log, actions performed, verification status, and exact next steps for continuing Turnip-DXT development |
 
 ---
 

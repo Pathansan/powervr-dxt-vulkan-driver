@@ -3,21 +3,28 @@
 **Device:** Google Pixel 10 Pro XL (`59121FDCQ002RH`)  
 **OS:** Android 17  
 **Kernel:** `Linux localhost 6.12.81-android16-6-g4a1a020d156e-ab16388316-4k #1 SMP PREEMPT Fri Sep 18 01:46:08 UTC 2026 aarch64`  
-**GPU:** `PowerVR D-Series DXT-48-1536 MC1` (`vendorID: 0x1010`, `deviceID: 0x71061212`)  
-**Driver Version:** `0x6a5136` (`1.677.310`)  
+**GPU:** `PowerVR D-Series DXT-48-1536 MC1` (`vendorID: 0x1010`, `deviceID: 0x71061212`, **`BVNC: 71.2.2448.1212`**)  
+**Driver Version:** `0x6a5136` (`1.677.310`, DDK `26.1` `0x001a0001`, Build `6967606`)  
 **Vulkan API Version:** `0x404158` (Vulkan `1.4.344`)  
+**Kernel Platform Driver:** `pvrsrvkm` (`/gpu0@34800000`, `OF_COMPATIBLE=google,lga-gpu / img,gpu`, ARM SMMUv3 @ `0x34c00000`)  
+**GPU Clock OPPs (`34f00000.gpu0`):** 15 steps from `198 MHz` to `1,094 MHz`  
 
 ---
 
 ## 1. Vendor User-Space Architecture
 
-On the Pixel 10 Pro XL (`/vendor/lib64/`), the PowerVR DXT Vulkan driver is split into three primary ELF shared libraries:
+On the Pixel 10 Pro XL (`/vendor/lib64/`), the PowerVR DXT Vulkan driver is split into four primary ELF shared libraries:
 
 | Binary | Size | Role |
 |---|---|---|
-| `/vendor/lib64/hw/vulkan.powervr.so` | 3,210,808 bytes | Android Vulkan HAL (`HMI`) + Vulkan API/command/pipeline implementation |
-| `/vendor/lib64/libsrv_um.so` | 723,336 bytes | PowerVR Services User-Mode (`PVRSRV*` / `RGX*` / GEM/DRM bridge) |
-| `/vendor/lib64/libusc.so` | 2,667,096 bytes | PowerVR UniFlex-to-HW Shader Compiler (`PVRUniFlexCompileToHw`) |
+| `/vendor/lib64/hw/vulkan.powervr.so` | 3,210,808 bytes | Android Vulkan HAL (`HMI`) + `"Zeus"` Vulkan UMD & PDS/command encoder (299 exports) |
+| `/vendor/lib64/libsrv_um.so` | 723,336 bytes | PowerVR Services User-Mode (`pvrsrvkm` DRM bridge `0xC0206440`, 144 bridge calls across 18 groups, 339 exports) |
+| `/vendor/lib64/libusc.so` | 2,667,096 bytes | PowerVR UniFlex -> **USC2** Hardware Shader Compiler (`PVRUniFlexCompileToHw`, 26 exports) |
+| `/vendor/lib64/libufwriter.so` | 55,375,648 bytes | LLVM / SPIR-V (`BIL*`) / GLSL / OpenCL -> UniFlex IR Frontend Compiler (31 exports) |
+
+> **Deep-Dive References:**
+> - Exact `/dev/dri/renderD128` ioctl numbers, 144-function bridge map, and packed wire structs: [`docs/DRM_KERNEL_UAPI.md`](DRM_KERNEL_UAPI.md)
+> - 3-stage `libufwriter` -> `libusc` (USC2) -> `Zeus` compiler pipeline, BVNC `71.2.2448.1212` feature bitmasks, and `/vendor/etc/powervr.ini` quirks: [`docs/USC_SHADER_ISA.md`](USC_SHADER_ISA.md)
 
 ### Key Finding 1: Android HAL (`HMI`) Instead of Khronos ICD Export
 ELF `.dynsym` analysis of `vulkan.powervr.so` (299 exports, 232 imports) shows:
