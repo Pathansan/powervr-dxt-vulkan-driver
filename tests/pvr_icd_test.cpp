@@ -146,17 +146,14 @@ int main(int argc, char** argv) {
 
     VkFormatProperties bc1_fp{};
     pGetFormatProps(phys[0], VK_FORMAT_BC1_RGBA_UNORM_BLOCK, &bc1_fp);
-    printf("PASS: BC1 format features=0x%x\n", bc1_fp.optimalTilingFeatures);
-    if (getenv("PVR_ICD_NATIVE_BC15") && getenv("PVR_ICD_NATIVE_BC15")[0] == '1') {
-        for (int f = VK_FORMAT_BC1_RGB_UNORM_BLOCK; f <= VK_FORMAT_BC7_SRGB_BLOCK; ++f) {
-            VkFormatProperties fp{};
-            pGetFormatProps(phys[0], static_cast<VkFormat>(f), &fp);
-            printf("  fmt[%d] opt=0x%x\n", f, fp.optimalTilingFeatures);
-        }
-        return 0;
-    }
     CHECK((bc1_fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0,
-          "BC1_RGBA_UNORM format properties emulated");
+          "BC1_RGBA_UNORM format properties supported");
+    VkFormatProperties bc7_fp{};
+    pGetFormatProps(phys[0], VK_FORMAT_BC7_UNORM_BLOCK, &bc7_fp);
+    CHECK((bc7_fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0,
+          "BC7_UNORM format properties emulated");
+    printf("PASS: BC1 features=0x%x (native) BC7 features=0x%x (emulated)\n",
+           bc1_fp.optimalTilingFeatures, bc7_fp.optimalTilingFeatures);
 
     if (pGetImageFormatProps) {
         VkImageFormatProperties bc1_ifp{};
@@ -314,11 +311,11 @@ int main(int argc, char** argv) {
     cbai.commandBufferCount = 1;
     CHECK(pAllocCmdBufs(dev, &cbai, &cmd) == VK_SUCCESS, "vkAllocateCommandBuffers");
 
-    // Create BC1 4x4 image
+    // Create BC7 4x4 image (emulated to R8G8B8A8_UNORM + TRANSFER_DST)
     VkImageCreateInfo bc_ici{};
     bc_ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     bc_ici.imageType = VK_IMAGE_TYPE_2D;
-    bc_ici.format = VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
+    bc_ici.format = VK_FORMAT_BC7_UNORM_BLOCK;
     bc_ici.extent = {4, 4, 1};
     bc_ici.mipLevels = 1;
     bc_ici.arrayLayers = 1;
@@ -357,10 +354,9 @@ int main(int argc, char** argv) {
     void* stg_ptr = nullptr;
     CHECK(pMapMem(dev, stg_mem, 0, 4096, 0, &stg_ptr) == VK_SUCCESS, "vkMapMemory staging");
     memset(stg_ptr, 0, 4096);
-    // BC1 solid green block: c0=0x07E0, c1=0x07E0, indices=0
-    uint8_t* bc_src = reinterpret_cast<uint8_t*>(stg_ptr);
-    bc_src[0] = 0xE0; bc_src[1] = 0x07;
-    bc_src[2] = 0xE0; bc_src[3] = 0x07;
+    // BC7 Mode 6 solid green block: R=0, G=255, B=0, A=255 -> 0xFF00FF00
+    const uint8_t bc7_green[16] = {0x40, 0x00, 0xE0, 0xFF, 0x07, 0x00, 0xFE, 0xFF, 0x01, 0, 0, 0, 0, 0, 0, 0};
+    memcpy(stg_ptr, bc7_green, 16);
     pUnmapMem(dev, stg_mem);
 
     // Create 16x16 RGBA8 color attachment for TBDR dynamic rendering test
@@ -492,9 +488,9 @@ int main(int argc, char** argv) {
     CHECK(pMapMem(dev, stg_mem, 0, 4096, 0, &rb_ptr) == VK_SUCCESS, "vkMapMemory readback");
     const uint32_t* bc_px = reinterpret_cast<const uint32_t*>(reinterpret_cast<const uint8_t*>(rb_ptr) + 256);
     const uint32_t* rt_px = reinterpret_cast<const uint32_t*>(reinterpret_cast<const uint8_t*>(rb_ptr) + 1024);
-    printf("PASS: BC1 readback px[0]=0x%08x (expected 0xff00ff00)\n", bc_px[0]);
+    printf("PASS: BC7 readback px[0]=0x%08x (expected 0xff00ff00)\n", bc_px[0]);
     printf("PASS: DynamicRendering readback px[0]=0x%08x (expected 0xffff0000)\n", rt_px[0]);
-    CHECK(bc_px[0] == 0xFF00FF00u && bc_px[15] == 0xFF00FF00u, "BC1 decoded green pixels match");
+    CHECK(bc_px[0] == 0xFF00FF00u && bc_px[15] == 0xFF00FF00u, "BC7 decoded green pixels match");
     CHECK(rt_px[0] == 0xFFFF0000u && rt_px[255] == 0xFFFF0000u, "DynamicRendering blue pixels match");
     pUnmapMem(dev, stg_mem);
 

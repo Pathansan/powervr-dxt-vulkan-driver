@@ -37,7 +37,7 @@ static bool bcn_emulation_enabled() {
 
 static bool should_emulate_bcn_format(VkFormat fmt) {
     if (!bcn_emulation_enabled() || !pvr_is_bcn_format(fmt)) return false;
-    if (env_flag_enabled("PVR_ICD_NATIVE_BC15") &&
+    if (!env_flag_enabled("PVR_ICD_DECODE_ALL_BCN") &&
         fmt >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && fmt <= VK_FORMAT_BC5_SNORM_BLOCK) {
         return false;
     }
