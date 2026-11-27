@@ -189,14 +189,13 @@ int main(int argc, char** argv) {
     const char* req_exts[] = {
         VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME,
         VK_EXT_MEMORY_BUDGET_EXTENSION_NAME,
-        "VK_EXT_extended_dynamic_state3",
     };
     VkDeviceCreateInfo dci{};
     dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     dci.pNext = &f13;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
-    dci.enabledExtensionCount = 3;
+    dci.enabledExtensionCount = 2;
     dci.ppEnabledExtensionNames = req_exts;
 
     VkDevice dev = VK_NULL_HANDLE;
